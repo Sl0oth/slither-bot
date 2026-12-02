@@ -1,0 +1,129 @@
+# Slither Bot (v4)
+
+A slither.io bot that plays the game by itself, from inside the game's browser tab.
+It never moves your mouse or presses keys on your computer. It reads the game's own
+data in the page and writes the game's own steering values, so you can use other
+windows while it plays.
+
+## Install (Tampermonkey, recommended)
+
+1. Install the **Tampermonkey** extension for Chrome, Edge or Firefox.
+2. Open the Tampermonkey dashboard, click **+** (Create a new script).
+3. Delete the template, paste in all of `slither-bot.user.js`, and save (Ctrl+S).
+   If you already have an older version installed, replace its code instead.
+4. Go to http://slither.io. The bot panel shows in the top-left corner. It clicks Play
+   for you and respawns after each death.
+
+### Without an extension
+
+Open slither.io, press F12, go to the **Console** tab, paste in all of
+`slither-bot.user.js`, and press Enter. You have to do this again every time you reload the page.
+
+## Controls
+
+Click the buttons in the top-left panel. Each one also has a keyboard key:
+
+| Button | Key | Action |
+| ------ | --- | ------ |
+| Bot | T | Turn the bot on or off (off means you steer with the mouse as normal) |
+| Attack | A | Turn attacks on or off (cut-offs and encircling) |
+| Boost | B | Turn boosting on or off |
+| Respawn | R | Turn auto-respawn on or off |
+| Overlay | O | Show or hide what the bot is thinking |
+
+If a key doesn't respond, an ad or other embedded frame on the page probably has keyboard
+focus. Clicking a button always works.
+
+Overlay colours:
+- **Paths it considered**: green is safe, yellow is safe but an enemy could cut in, red crashes.
+- **Path it picked**: white, or yellow while boosting.
+- **Enemy heads**: the solid red line is where the head is really steering. The faint red
+  lines are its sharpest possible turns, and the orange line is a boosted lunge at you.
+- **Targets**: the blue circle is the food cluster it's heading for, the orange X is a
+  cut-off target, and the purple ring is an encircle.
+- **Pink arrow**: it's surrounded and breaking out through this gap.
+- **Big red circle**: the map edge.
+
+## How it thinks
+
+Every frame (~60/s):
+
+1. **Sees** every enemy body within ~2600 units, all food and prey within ~1600 units, and
+   the map edge (which shrinks and grows).
+2. **Predicts enemy heads** in four ways:
+   - **Real steering**: where the head is actually steering. The game tells every client
+     each snake's target direction, so this isn't a guess. Paths that cross it are forbidden.
+   - **Hardest left turn** and **hardest right turn**: their worst cases.
+   - **Lunge**: a boosted dash at where it's heading.
+
+   The last three are "risk": the bot avoids them strongly, but they don't block a path.
+3. **Simulates ~70 moves** up to 1.6–2.4 s ahead (bigger snakes look further). These are
+   steering toward 64 directions, hard spins left and right, and special targets. Each one
+   uses the game's exact turn rate, which was measured live and matches the game's formula.
+   Each also includes network lag, which is measured live from how long the server takes
+   to confirm a new direction (shown in the panel). That's how it makes the sharpest turn
+   that still works and reacts as early as possible.
+4. **Checks whether it's being surrounded**: it casts 48 rays out to 1400 units. If 60% or
+   more hit bodies or the edge, it stops everything else and boosts out through the biggest gap.
+5. **Scores the safe moves** by:
+   - **Food**: a pellet's value grows with the square of its size, so big pellets matter most.
+     It heads for the best cluster and boosts to big piles ("feast"). A dying snake's body
+     counts as food right away.
+   - **Hunting**: from 40 segments up, cut-off kills outrank food, and bigger victims are preferred.
+   - **Encircle**: from 55 segments up, it circles snakes under 60% of its size and tightens
+     the ring.
+   - **Defense**: with 4+ enemy heads nearby it stops attacking. At 80+ segments it coils up,
+     so its own body shields its head (you can't hit yourself). When threatened, it weighs
+     open space three times as much.
+6. **Reacts to attacks**:
+   - **Dodge**: picks the move with the lowest risk, and boosts when boosting widens the gap.
+   - **Escape**: if no move at normal speed is safe, it boosts along the move that survives longest.
+   - **Breakout**: when surrounded, it boosts through the gap. If one snake curls around
+     more than half of it, it leaves right away, while the gap is still wide.
+   - **Counter**: if a snake comes after it from behind or the side, it wraps toward the
+     chaser or cuts across its path so the chaser runs into its body.
+7. **Plans two moves deep when in danger**: besides single moves, it tries combos like
+   "swerve one way for 0.45 s, then go another way" (S-turns, swerve-then-cut). This search
+   runs on a time budget (8 ms per frame) so it never slows the game down. "(deep)" in the
+   panel means it's doing this.
+
+Being aggressive: it hunts from 20 segments, attacks again 1.2 s after any danger, makes
+turns up to about 140° to cut someone off, and boosts to cut off, counter, break out, and
+race other snakes to food.
+
+Panel modes: `feed`, `feast`, `cutoff`, `counter`, `encircle`, `dodge`, `spin`, `coil`,
+`breakout`, `escape`, `evade`.
+
+### Keeps working when the window isn't in focus
+
+Browsers slow down or pause animation on pages that aren't visible or focused, and the
+game only sends your steering from its animation loop. So the bot:
+- runs its thinking on a background-worker timer, steady at 60 times a second;
+- sends the steering and boost messages itself (in the game's own format) whenever the
+  game's loop has stalled.
+
+A fully hidden tab can still slow down the game's own updates, so for the best results
+keep the slither.io tab visible.
+
+### Stats
+
+The panel shows total kills, deaths, average lifetime, think time per frame, and lag. For
+every death, the bot also records what was going on just before it, along with the moment
+the game reported it. To see that, type `__slitherBot.state.deathLog` in the browser console.
+
+## Tuning
+
+Values sit in `CFG` at the top of the script. You can also change them live from the console,
+for example `__slitherBot.CFG.margin = 30`.
+
+- `margin` / `headMargin`: how close it dares to get to bodies and heads.
+- `riskWeight`: how strongly it avoids moves an enemy could cut into. Higher is more careful.
+- `horizon` / `maxHorizon`: how far ahead it looks, in seconds.
+- `trapCoverage`: how surrounded it must be before breaking out. Lower reacts earlier.
+- `huntLen`: the length at which it starts hunting kills.
+
+## Notes
+
+- This relies on slither.io's in-page variable names (`slither`, `slithers`, `foods`,
+  `flux_grd`, `xm`/`ym`, `setAcceleration`, `wang`). If the game renames them in an update,
+  the bot stops working until the names are updated.
