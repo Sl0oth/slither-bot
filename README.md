@@ -127,3 +127,7 @@ for example `__slitherBot.CFG.margin = 30`.
 - This relies on slither.io's in-page variable names (`slither`, `slithers`, `foods`,
   `flux_grd`, `xm`/`ym`, `setAcceleration`, `wang`). If the game renames them in an update,
   the bot stops working until the names are updated.
+
+## Development
+
+The test harness, replay/debug tools and live-patch hooks are in `tools/`; the workflow is in `CLAUDE.md`. Verify with `./tools/build.sh`.
