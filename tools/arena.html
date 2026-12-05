@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hunter · Local Slither arena</title>
+<style>
+  * { box-sizing:border-box } body { margin:0; overflow:hidden; background:#0b1723; color:#daecfa; font:14px system-ui,sans-serif }
+  #field { display:block } aside { position:fixed; bottom:18px; left:18px; background:#102233ed; border:1px solid #35546b;
+    padding:9px 14px; border-radius:8px; z-index:10001 } aside span { display:block; color:#9eb9cd; font-size:12px }
+</style>
+<canvas id="field" aria-label="Local Slither simulation"></canvas>
+<aside><strong>Local practice arena</strong><span>Blue is the hunter · Scripted opponents</span><span id="summary"></span></aside>
+<script>
+'use strict';
+const field = document.querySelector('#field'), ctx = field.getContext('2d');
+const colors = ['#49abff','#faa05e','#87d9a3','#f5d370','#ce9af4','#ec8787'];
+const center = 4500, radius = 3100, tau = 2 * Math.PI;
+let nextId = 0, elapsed = 0, boosted = false, lastFrame = 0, fuelSpent = 0, eaten = 0;
+let randomState = 42;
+function random() { randomState = (Math.imul(1664525, randomState) + 1013904223) >>> 0; return randomState / 4294967296; }
+Object.assign(window, { grd:center, flux_grd:radius, foods:[], preys:[], slithers:[], playing:false });
+window.setAcceleration = enabled => { boosted = !!enabled; };
+function snake(x,y,a,len,color) {
+  const sc = 1 + (len - 2) / 106, pts = [];
+  for (let k = len; k > 0; k--) pts.push({xx:x - k*10*sc*Math.cos(a),yy:y - k*10*sc*Math.sin(a)});
+  return {id:++nextId,xx:x,yy:y,ang:a,wang:a,sct:len,fam:0,pts,sc,scang:0.13+0.87*((7-sc)/6)**2,
+    spang:1,sp:5.8,color,kill_count:0,age:0};
+}
+function spawnRival() {
+  const me = window.slither, a = random()*tau, d = 500+random()*480;
+  const x = me.xx+Math.cos(a)*d, y = me.yy+Math.sin(a)*d;
+  if (Math.hypot(x-center,y-center) > radius-550) return;
+  const rival = snake(x,y,a+Math.PI/2,6+Math.floor(random()*70),colors[1+nextId%5]);
+  window.slithers.push(rival);
+}
+function start() {
+  const me = snake(center,center,0,26,colors[0]);
+  Object.assign(window,{slither:me,slithers:[me],foods:[],playing:true,xm:250,ym:0});
+  boosted = false; fuelSpent = 0;
+  for (let i = 0; i < 5; i++) spawnRival();
+  for (let i = 0; i < 900; i++) {
+    const a = random()*tau, d = Math.sqrt(random())*(radius-40);
+    window.foods.push({xx:center+Math.cos(a)*d,yy:center+Math.sin(a)*d,sz:3+random()*4});
+  }
+}
+window.play_btn = {elem:{onclick:start}};
+function move(s,dt,boost) {
+  const turn = 4.125*s.scang*dt, diff = s.wang-s.ang;
+  s.ang += Math.max(-turn,Math.min(turn,Math.atan2(Math.sin(diff),Math.cos(diff))));
+  s.sp = boost ? 13.5 : 5.39+0.4*s.sc;
+  s.xx += dt*31.25*s.sp*Math.cos(s.ang); s.yy += dt*31.25*s.sp*Math.sin(s.ang);
+  const tail = s.pts[s.pts.length-1];
+  if (Math.hypot(s.xx-tail.xx,s.yy-tail.yy) >= 10*s.sc) s.pts.push({xx:s.xx,yy:s.yy});
+  while (s.pts.length > s.sct) s.pts.shift();
+}
+function hits(s,body) {
+  const r = 14.5*(s.sc+body.sc)+2;
+  return Math.hypot(s.xx-body.xx,s.yy-body.yy)<r || body.pts.some(p => (p.xx-s.xx)**2+(p.yy-s.yy)**2 < r*r);
+}
+function update(dt) {
+  const me = window.slither, snakes = window.slithers;
+  elapsed += dt;
+  me.wang = Math.atan2(window.ym,window.xm);
+  if (boosted && me.sct > 10) {
+    fuelSpent += dt;
+    if (fuelSpent >= 1) { me.sct--; fuelSpent--; }
+  }
+  move(me,dt,boosted && me.sct > 10);
+  for (const e of snakes.slice(1)) {
+    e.age += dt;
+    const distance = Math.hypot(me.xx-e.xx,me.yy-e.yy);
+    const chasing = e.id%5 === 0 && distance < 850 && e.age%9 < 3;
+    if (Math.hypot(e.xx-center,e.yy-center) > radius-350) e.wang = Math.atan2(center-e.yy,center-e.xx);
+    else if (chasing) e.wang = Math.atan2(me.yy-e.yy,me.xx-e.xx);
+    else e.wang = e.ang + 0.12*Math.sin(e.age*0.7+e.id);
+    move(e,dt,chasing);
+  }
+  const dead = new Set();
+  for (const s of snakes) {
+    if (Math.hypot(s.xx-center,s.yy-center) >= radius-15*s.sc) dead.add(s);
+    for (const other of snakes) if (s !== other && hits(s,other)) {
+      dead.add(s);
+      if (other === me && s !== me) me.kill_count++;
+      break;
+    }
+  }
+  for (const s of dead) for (const p of s.pts) window.foods.push({xx:p.xx,yy:p.yy,sz:9});
+  window.slithers = snakes.filter(s => !dead.has(s));
+  if (dead.has(me)) { window.playing = false; return; }
+  for (let i = window.foods.length-1; i >= 0; i--) {
+    const f = window.foods[i];
+    if (Math.hypot(me.xx-f.xx,me.yy-f.yy)<22*me.sc) {
+      window.foods.splice(i,1); me.fam += f.sz/15; eaten++;
+      if (me.fam >= 1) { me.fam--; me.sct++; }
+    }
+  }
+  me.sc = Math.min(6,1+(me.sct-2)/106);
+  me.scang = 0.13+0.87*((7-me.sc)/6)**2;
+  if (window.slithers.length < 6 && random()<dt) spawnRival();
+}
+function render(time) {
+  const w=innerWidth, h=innerHeight;
+  if (field.width!==w || field.height!==h) { field.width=w; field.height=h; }
+  if (window.playing) update(Math.min(0.04,(time-lastFrame)/1000));
+  lastFrame=time;
+  const me=window.slither, scale=Math.max(0.26,Math.min(0.72,w/1900,h/1400));
+  Object.assign(window,{view_xx:me.xx,view_yy:me.yy,gsc:scale});
+  ctx.setTransform(scale,0,0,scale,w/2-scale*me.xx,h/2-scale*me.yy);
+  ctx.fillStyle='#0b1723';ctx.fillRect(me.xx-w/scale,me.yy-h/scale,2*w/scale,2*h/scale);
+  ctx.beginPath();ctx.arc(center,center,radius,0,tau);ctx.lineWidth=12;ctx.strokeStyle='#bd6f65';ctx.stroke();
+  for (const f of window.foods) {
+    ctx.fillStyle=f.sz>=9?'#f6d98c':'#527c95';ctx.beginPath();ctx.arc(f.xx,f.yy,f.sz,0,tau);ctx.fill();
+  }
+  for (const s of window.slithers) {
+    ctx.lineWidth=29*s.sc;ctx.strokeStyle=s.color;ctx.lineCap=ctx.lineJoin='round';ctx.beginPath();
+    for (const p of s.pts) ctx.lineTo(p.xx,p.yy);
+    ctx.lineTo(s.xx,s.yy);ctx.stroke();
+    for (const side of [-1,1]) {
+      const a=s.ang+side*0.57,x=s.xx+Math.cos(a)*10*s.sc,y=s.yy+Math.sin(a)*10*s.sc;
+      ctx.fillStyle='#edf7ff';ctx.beginPath();ctx.arc(x,y,4.6*s.sc,0,tau);ctx.fill();
+      ctx.fillStyle='#142535';ctx.beginPath();ctx.arc(x+Math.cos(s.ang)*1.9*s.sc,y+Math.sin(s.ang)*1.9*s.sc,2.7*s.sc,0,tau);ctx.fill();
+    }
+  }
+  document.querySelector('#summary').textContent = Math.floor(elapsed)+'s played · '+me.sct+' segments · '+eaten+' pellets collected';
+  requestAnimationFrame(render);
+}
+start();requestAnimationFrame(render);
+</script>
+<script src="../slither-bot.user.js"></script>
+<script>window.__slitherBot.state.overlay = false;</script>
+</html>

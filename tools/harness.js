@@ -1,5 +1,8 @@
 const { snake, setWorld, bot, step, skip, G, perfNow, fresh } = require('./env');
 
+const hunterDefault = bot.CFG.hunter;
+// Historical food and A/B fixtures exercise the classic strategy.
+bot.CFG.hunter = false;
 const results = [];
 // pre(): optional, runs after the state reset (to start a scenario mid-hunt, say)
 function scenario(name, build, check, pre) {
@@ -483,6 +486,48 @@ withCfg({ ...armB, wrapBoost: 1 }, () => sequence('wrapBoost 3777: bigger wrappe
     (dirs) => dirs.length === 5 && dirs.every((a, i) => angAbs(a - ram(seq[i])) > 0.6))); }
 withCfg({ ...armB, coilSmall: 0, softBoostHead: true }, () => sequence('softBoostHead 2811: tiny head boosting at us -> still turn away from it', '2811_seq', 2, () => true,
   (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && dirs.every((a) => angAbs(a - 0.33) > 0.8)));
+
+bot.CFG.hunter = hunterDefault;
+const hunterScene = (len, enemies = []) => ({
+  me: snake(1, G, G, 0, len), enemies, foods: pile(G, G - 500, 45),
+});
+scenario('hunter: ignore loose pellets with fuel', () => hunterScene(60),
+  d => !d.goal && !d.attack && d.choice.safe && bot.state.mode === 'scout');
+scenario('hunter: refuel when short', () => hunterScene(8),
+  d => d.goal && bot.state.mode === 'refuel' && ang() < -1 && !bot.state.boosting);
+scenario('hunter: refuel from sparse pellets', () => ({
+  ...hunterScene(8), foods: [{xx: G, yy: G + 340, sz: 3}],
+}), d => bot.state.mode === 'refuel' && d.choice.safe && ang() > 1);
+scenario('hunter: abandon fuel for a chaser', () => hunterScene(8, [snake(2, G - 320, G + 70, -0.2, 9)]),
+  d => bot.state.snap.flee && !d.goal && !d.attack && Math.cos(ang()) > 0.5);
+for (const len of [5, 60, 250]) {
+  scenario('hunter: flank length ' + len, () => hunterScene(30, [snake(2, G + 850, G + 150, 0.4, len)]),
+    d => d.attack?.kind === 'pursue' && d.attack.id === 2 && !d.goal && d.choice.safe && bot.state.mode === 'pursue');
+  scenario('hunter: flee length ' + len, () => hunterScene(30, [snake(2, G - 390, G + 90, -0.2, len, { sp: 13 })]),
+    d => !d.attack && !d.goal && bot.state.snap.flee && (d.choice.safe || (bot.state.mode === 'escape' && !d.results.some(r => r.safe))) && Math.cos(ang()) > 0.5);
+}
+scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50, [
+  snake(2, G + 380, G - 500, Math.PI / 2, 200),
+]), d => bot.state.mode === 'cutoff' && bot.state.boosting && d.choice.safe && !d.choice.sim.soft && !d.goal);
+
+function dropTest(contested, credited) {
+  const me = snake(1, G, G, 0, 45);
+  const victim = snake(2, G - 80, G + 20, Math.PI, 35);
+  setWorld(me, [victim], []);
+  fresh(); step();
+  const rival = snake(3, G + 310, G + 120, Math.PI / 2, 25);
+  setWorld(me, contested ? [rival] : [], [...pile(G + 230, G + 20, 15), ...pile(G, G - 600, 50)]);
+  step();
+  if (credited) me.kill_count = 1;
+  step();
+  const d = bot.state.debug;
+  results.push({ name: 'hunter: ' + (!credited ? 'ignore uncredited death' : contested ? 'abandon contested drop' : 'collect credited drop'),
+    ok: !credited || contested ? !d.goal : d.goal?.x > G + 160 && d.choice.safe && bot.state.mode === 'loot',
+    mode: bot.state.mode });
+}
+dropTest(false, true);
+dropTest(true, true);
+dropTest(false, false);
 
 console.table(results);
 const fails = results.filter((r) => !r.ok).length;

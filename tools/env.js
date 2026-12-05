@@ -64,5 +64,5 @@ const skip = (ms) => { fake += ms; };
 const LIVE_LAT = 0.14;
 const fresh = () => { global.__boost = 0; Object.assign(bot.state, { lastTarget: null, trap: null, trapFrame: 0, flee: null,
   encircle: null, encircleSkip: null, lastGoal: null, lastDangerT: 0, coilSide: 0, shieldSide: 0, breakDir: null, mode: 'idle',
-  boosting: false, lat: LIVE_LAT, cmdAng: null, cmdPending: false, edgeRate: 0, edgePrev: 0, edgeT: 0 }); };
+  debug: null, drop: null, lostVictim: null, killAt: null, lastKills: 0, boosting: false, lat: LIVE_LAT, cmdAng: null, cmdPending: false, edgeRate: 0, edgePrev: 0, edgeT: 0 }); };
 module.exports = { snake, setWorld, bot, step, skip, G, perfNow, fresh, LIVE_LAT };

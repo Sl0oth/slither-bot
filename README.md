@@ -1,9 +1,17 @@
-# Slither Bot (v4)
+# Slither Bot · Hunter
 
 A slither.io bot that plays the game by itself, from inside the game's browser tab.
 It never moves your mouse or presses keys on your computer. It reads the game's own
 data in the page and writes the game's own steering values, so you can use other
 windows while it plays.
+
+## Hunter behavior
+
+With Attack on, the bot looks for a safe crossing ahead of any size snake. If it cannot cut across yet, it approaches from the flank or circles a smaller target. A snake turning toward the bot can trigger a retreat even when that snake is tiny. Escape takes priority over an attack or food.
+
+The bot seeks loose food below 18 segments to rebuild its boost reserve. Above that it collects food along a recently defeated snake’s trail when the game credits the kill and the approach is clear. It skips contested piles and keeps scouting when there is no target. Press **A** to switch off hunting and return to feeding.
+
+Open [the local practice arena](tools/arena.html) to watch the same userscript against scripted opponents. For public multiplayer, install the userscript as described below.
 
 ## Install (Tampermonkey, recommended)
 
@@ -44,7 +52,9 @@ Overlay colours:
 - **Pink arrow**: it's surrounded and breaking out through this gap.
 - **Big red circle**: the map edge.
 
-## How it thinks
+## Shared steering and classic strategy
+
+The original strategy described below is available with `__slitherBot.CFG.hunter = false`. Hunter uses the same collision and escape planner.
 
 Every frame (~60/s):
 
