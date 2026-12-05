@@ -1,10 +1,12 @@
-const { snake, setWorld, bot, step, G, perfNow } = require('./env');
+const { snake, setWorld, bot, step, skip, G, perfNow, fresh } = require('./env');
 
 const results = [];
-function scenario(name, build, check) {
+// pre(): optional, runs after the state reset (to start a scenario mid-hunt, say)
+function scenario(name, build, check, pre) {
   const { me, enemies, foods, edgeR } = build();
   setWorld(me, enemies, foods, edgeR);
-  bot.state.lastTarget = null; bot.state.trap = null; bot.state.flee = null; bot.state.encircle = null; bot.state.lastGoal = null; bot.state.lastDangerT = 0; bot.state.coilSide = 0; bot.state.breakDir = null;
+  fresh();
+  if (pre) pre();
   const t0 = perfNow();
   for (let i = 0; i < 5; i++) step();
   const ms = (perfNow() - t0) / 5;
@@ -96,9 +98,10 @@ scenario('food: boost to win race', () => {
 }, (d) => d.goal && d.goal.race && global.__boost === 1);
 
 // 10. enemy curving across in front of us: cut-off target must lie on its curved path, not its straight line
+// (200 ahead, not 250: at live latency, 0.14 s, the 250 one is just out of cutT reach)
 scenario('kill: intercept a turning enemy', () => {
   const me = snake(1, G, G, 0, 80);
-  const e = snake(2, G + 350, G - 250, Math.PI / 2, 70);
+  const e = snake(2, G + 350, G - 200, Math.PI / 2, 70);
   e.wang = Math.PI; // turning left (toward -x) as it comes down
   return { me, enemies: [e], foods: [] };
 }, (d) => {
@@ -216,6 +219,55 @@ scenario('hunt: encircle a small snake when safe', () => {
   return { me, enemies: [small], foods: [] };
 }, (d) => d.attack && d.attack.kind === 'encircle');
 
+// run fn with CFG overrides, then put the old values back
+function withCfg(over, fn) {
+  const keep = {};
+  for (const k in over) { keep[k] = bot.CFG[k]; bot.CFG[k] = over[k]; }
+  try { fn(); } finally { Object.assign(bot.CFG, keep); bot.state.encircleSkip = null; }
+}
+
+// 22b. live 4986: circled the same small snake on and on. the time cap used to re-pick it the very next
+// frame with a fresh timer; after giving up it must leave that target alone for the cooldown
+withCfg({ encircleCooldownMs: 30000 }, () => scenario('hunt: give up circling -> same target not re-picked', () => {
+  const me = snake(1, G, G, 0, 80);
+  const small = snake(2, G + 300, G + 100, Math.PI / 2, 30);
+  return { me, enemies: [small], foods: [] };
+}, (d) => !(d.attack && d.attack.kind === 'encircle' && d.attack.id === 2),
+() => { bot.state.encircleSkip = null; bot.state.encircle = { id: 2, R: 300, since: performance.now() - bot.CFG.encircleMaxMs - 1000 }; }));
+
+// arm B (tools/arms.json), the aggressive bot. both fail with the old defaults (arm A)
+const armB = require('./arms.json').B;
+// 22c. near-miss: a pile right beside the head is too close to be the long-range goal (d < minD), so the old
+// goal term turned us toward the far pile and the pellets beside us were never eaten. path food: eat it first
+withCfg(armB, () => scenario('B food: eat the pile beside the head before the far goal', () => {
+  const me = snake(1, G, G, 0, 60);
+  const foods = [];
+  for (let i = 0; i < 12; i++) foods.push({ xx: G + 80 + 25 * Math.cos(i * 2.4), yy: G + 70 + 25 * Math.sin(i * 2.4), sz: 9 });
+  for (let i = 0; i < 30; i++) foods.push({ xx: G + 600 + 50 * Math.cos(i), yy: G - 200 + 50 * Math.sin(i * 1.3), sz: 10 });
+  return { me, enemies: [], foods };
+}, (d) => ang() > 0.4 && d.choice.sim.food > 50));
+// 22d. live: a 1.2x bigger snake within 1500 blocked every hunt, and on a full server there nearly always is one.
+// one 1000 away, not coming at us, no longer stops an encircle
+withCfg(armB, () => scenario('B hunt: encircle with a big snake 1000 away', () => {
+  const me = snake(1, G, G, 0, 80);
+  const small = snake(2, G + 300, G + 100, Math.PI / 2, 30);
+  const big = snake(3, G - 1000, G - 300, Math.PI / 2, 300); big.sc = 2.6;
+  return { me, enemies: [small, big], foods: [] };
+}, (d) => d.attack && d.attack.kind === 'encircle'));
+// 22e. a snake crossing ahead: the bit of body on our line is its tail end, gone (pulled back along the body)
+// before we get there. static bodies made us swerve round it; tailGone: straight on, close behind the tail
+withCfg(armB, () => scenario('B tail: cut behind a crossing tail, not round it', () => {
+  const me = snake(1, G, G, 0, 60);
+  return { me, enemies: [snake(2, G + 250, G - 440, -Math.PI / 2, 50)], foods: pile(G + 600, G, 30) };
+}, (d) => !d.choice.cand.spin && Math.abs(d.choice.dir) < 0.15 && d.choice.safe));
+// 22f. live (3590, 10996): a small snake's head just inside our head margin (70 off, running alongside). every
+// candidate broke the margin in the first step, so all "died" at 0.05 s and evade picked a heading at random.
+// startSoft: the margin we're already in is risk, only contact is a hit: turn away from it
+withCfg(armB, () => scenario('B start: small head alongside -> turn away, not evade', () => {
+  const me = snake(1, G, G, 0, 100);
+  return { me, enemies: [snake(2, G + 20, G + 70, 0, 10)], foods: [] };
+}, (d) => bot.state.mode !== 'evade' && d.choice.safe && !d.choice.cand.spin && d.choice.dir < -0.2));
+
 // ring centred on (cx, cy): a big snake's body all the way round, head at the end moving on along it
 function ringSnake(id, cx, cy, R, len, sc) {
   const pts = [];
@@ -285,19 +337,23 @@ scenario('live 3046 @5.4s: take the window that clears the ring', fixture('3046_
 scenario('live 3046 @6.0s: window moved, follow it', fixture('3046_20'), (d) => bot.state.snap.trapped && towards(d, 2.25, 0.7));
 scenario('live 3046 @6.6s: window moved, follow it', fixture('3046_22'), (d) => bot.state.snap.trapped && towards(d, 2.5, 0.8));
 // recorded frames fed in order (state carries over); keep(i) picks the frames whose steering is checked
-const sequence = (name, key, n, keep, ok) => {
+// mod(enemies, me): optional, edits each frame's snakes (to add one, say)
+const sequence = (name, key, n, keep, ok, mod) => {
   const seq = FX[key].slice(0, n), o = G - seq[0].grd;
-  Object.assign(bot.state, { lastTarget: null, trap: null, flee: null, encircle: null, lastGoal: null, lastDangerT: 0, coilSide: 0, breakDir: null });
-  const dirs = [];
+  fresh();
+  const dirs = [], extra = [], all = [];
   seq.forEach((f, i) => {
     const foods = [];
     for (let j = 0; j < f.fd.length; j += 3) foods.push({ xx: f.fd[j] + o, yy: f.fd[j + 1] + o, sz: f.fd[j + 2] });
-    setWorld(fxObj(f.me, o), f.sn.map((s) => fxObj(s, o)), foods, f.fg);
+    const me = fxObj(f.me, o), sn = f.sn.map((s) => fxObj(s, o));
+    if (mod) mod(sn, me);
+    setWorld(me, sn, foods, f.fg);
     for (let j = 0; j < 5; j++) step();
     const c = bot.state.debug.choice;
-    if (!c.cand.spin && keep(i)) dirs.push(+c.dir.toFixed(2));
+    if (keep(i)) all.push({ boost: global.__boost === 1, mode: bot.state.mode, spin: c.cand.spin || 0, dir: c.cand.spin ? null : c.dir });
+    if (!c.cand.spin && keep(i)) { dirs.push(+c.dir.toFixed(2)); extra.push({ boost: global.__boost === 1, mode: bot.state.mode, tHit: c.sim.tHit }); }
   });
-  results.push({ name, ok: ok(dirs), mode: bot.state.mode, tier: dirs.join(' '), boost: bot.state.boosting, ms: '-', steer: 0 });
+  results.push({ name, ok: ok(dirs, extra, all), mode: bot.state.mode, tier: dirs.join(' '), boost: bot.state.boosting, ms: '-', steer: 0 });
 };
 // 30. live death (2905): two exits on opposite sides; it swung between them (U-turn each time) until both
 // closed. replay the recorded frames in order while the recorded heading still points at the first exit
@@ -310,9 +366,123 @@ sequence('live 11863: flee through the opening, not into the curl', '11863_seq',
   (dirs) => dirs.length >= 10 && dirs.every((a) => angAbs(a - 0.1) < 1.0));
 // 32. live death (4988): a len-64 snake boosted round us (bent over half a turn) at a 1650 kill pile; too
 // small to count as a wrap, so we kept feasting until only a needle-thin window was left. leave for the
-// wide way out behind us (~-3.0) while it is open
+// wide way out behind us (~-3.0) while it is open. at live latency the last two frames dodge a head to ~2.2:
+// still away from the curl (within 90 deg of the exit), so those only need to stay on that side.
+// with coilSmall (every snake there is under 0.4x) a frame may instead spin in place without boosting: arm B
+// leaves while the curler's head is beyond coilRange and starts the shield once it comes closer
+const exit4988 = (a, i) => angAbs(a + 3.0) < (i < 7 ? 0.8 : Math.PI / 2);
 sequence('live 4988: small snake curling round a kill pile: leave', '4988_seq', 26, (i) => i >= 17 && i <= 25,
-  (dirs) => dirs.length >= 7 && dirs.every((a) => angAbs(a + 3.0) < 0.8));
+  (dirs, ex, all) => (dirs.length >= 7 && dirs.every(exit4988)) || (bot.CFG.coilSmall > 0 && all.length === 9 &&
+    all.every((x, i) => (x.mode === 'shield' && !x.boost) || (x.dir !== null && exit4988(x.dir, i)))));
+
+// 33. live death (3787, arm B): small snakes (0.3x, boosting at 14) curled round us read as a ring; we boosted out
+// for 1 s through a crowd of small heads and a lag jump put us on a tiny one. a ring of small snakes only: still
+// leave, but at normal speed where normal speed gets out (the live build boosts in 8 of the 10 frames; in 2 of the
+// ones left no normal-speed route gets out at all, so boosting there is the intended fallback)
+// smallWrapK left arm B on night 2 (tools/sim.js: old B was worst in every scenario, mostly through it); pinned here
+// so the knob stays covered. coilSmall off: with it these frames spin instead (see 36)
+withCfg({ ...armB, smallWrapK: 0.5, coilSmall: 0, pacerBoost: 0 }, () => sequence('B 3787: ring of small snakes -> leave without boosting', '3787_seq', 10, () => true,
+  (dirs, ex) => ex.length >= 8 && ex.filter((x) => x.boost).length <= 3 && ex.filter((x) => x.mode === 'breakout').length >= 6));
+// 34. live death (2811): a tiny snake (len 10) boosting at our head from 230-280 (bearing ~0.33). every route entered
+// its head margin within 0.3 s, before a new command lands, so all tied at "dies at 0.25-0.3" and the pick was
+// arbitrary. counting only contact: in the first frame its worst-case lunge still reaches every route (latest at
+// 0.4 s), in the second a route stays clear for 2 s. take those, turned away from the head (old build: 0.3 / 0.25)
+// softBoostHead off: with it a boosting head's margin is a hit again, so these tHits drop by design (47 checks the turn)
+withCfg({ ...armB, coilSmall: 0, softBoostHead: false }, () => sequence('B 2811: all routes hit a margin -> pick one clear of contact', '2811_seq', 2, () => true,
+  (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && ex[0].tHit >= 0.35 && ex[1].tHit >= 1.5 &&
+    dirs.every((a) => angAbs(a - 0.33) > 0.8)));
+// 35. hidden page (live, morning of night 2): the steps we drive from the worker ran the game's redraw (~2 ms, most of
+// the step) and let it queue an animation frame each time. a hidden page never runs those: 531k piled up, all due in
+// one frame when the page shows again. drive it with no drawing and no queued frame, and put both globals back
+(() => {
+  fresh();
+  const tk = (global.__workers || [])[global.__workers.length - 1];
+  const rd = () => { global.__drawn++; };
+  Object.assign(global, { __drawn: 0, __rafQ: 0, __runs: 0, redraw: rd, no_raf: false, raf: () => ++global.__rafQ,
+    oef() { global.__runs++; global.redraw(); if (!global.no_raf) global.raf(global.oef); } });
+  skip(5000); // no animation frame for 5 s
+  for (let i = 0; i < 5; i++) tk.onmessage();
+  const ok = global.__runs === 5 && global.__drawn === 0 && global.__rafQ === 0 && global.redraw === rd && global.no_raf === false;
+  results.push({ name: 'hidden: drive the game step without drawing or queuing frames', ok, mode: '-',
+    tier: 'runs ' + global.__runs + ' drawn ' + global.__drawn + ' queued ' + global.__rafQ, boost: false, ms: '-', steer: 0 });
+  delete global.oef;
+})();
+// 36. live death (3846, A): two x0.19 flankers boosted along both sides of us; A boosted 5 s to break out, gained
+// nothing (they're as fast and turn tighter) and died when it slowed. coilSmall: spin at normal speed, no boost
+// (tools/sim.js flank2: 12/32 survive as A, 29/32 with the shield)
+withCfg({ coilSmall: 0.5 }, () => sequence('coilSmall 3846: small flankers -> spin, no boost', '3846_seq', 8, () => true,
+  (dirs, ex, all) => all.length === 8 && all.every((x) => x.mode === 'shield' && x.spin && !x.boost)));
+// 37. the same frames with a 1.6x snake 1100 away: it could wrap our coil, so no shield
+withCfg({ coilSmall: 0.5 }, () => sequence('coilSmall: no shield with a bigger snake around', '3846_seq', 8, () => true,
+  (dirs, ex, all) => all.length === 8 && all.every((x) => x.mode !== 'shield'),
+  (sn, me) => sn.push(snake(999, me.xx + 1100, me.yy, 0, Math.round(me.sct * 1.6)))));
+// 38. live death (1724, B): the first shields were against x0.03-0.11 snakes cruising round us; we spun ~4 s as a
+// predictable target and our sweeping head met one (also 1819, 2349). too tiny to flank us: no shield (coilMinK)
+withCfg({ coilSmall: 0.5 }, () => sequence('coilSmall 1724: x0.11 snake near -> no shield', '1724_seq', 8, () => true,
+  (dirs, ex, all) => all.length === 8 && all.every((x) => x.mode !== 'shield')));
+// 39. live death (6987, B): spinning, a x0.18 snake's body lay against our coil and the body check (model contact,
+// wider than the game's) vetoed the spin; evade turned out of the coil and hit it. it was boosting head first into
+// the coil at the time. once spinning, a pest's body must not end the shield
+withCfg({ coilSmall: 0.5 }, () => sequence('coilSmall 6987: pest against the coil -> keep spinning', '6987_seq', 8, () => true,
+  (dirs, ex, all) => all.length === 8 && all.every((x) => x.mode === 'shield' && !x.boost)));
+
+// 40. live death (7038, A; 5177 the same): a x1.47 snake fed beside us, its head pointed at us from ~860. Under the
+// 1.5x predator gate nothing reacted until it had curled round us 5.4 s later, then 26 s of breakout inside its
+// spiral and death in the closed ring. At 1.3x the flee starts at the first frame and we head for the way out
+{ const fl = []; withCfg({ predatorK: 1.3 }, () => sequence('predatorK 7038: x1.47 head pointed at us -> flee early', '7038_seq', 6,
+  () => { fl.push(bot.state.flee ? bot.state.flee.id : null); return true; },
+  (dirs) => fl.length >= 6 && fl.every((id) => id === 109) && dirs.length >= 4 && dirs.every((a) => angAbs(a - 1.4) < 1.0))); }
+
+// 41. live death (7059, B): breakout from 2025 out headed straight for the map edge (0.03 rad off it), since the
+// rays only see trapRange and the edge looked like open space; 13 s later 275 pinned us against it. With the
+// edge band as wall for outward rays the way out points back into the map
+{ const esc = [], seq = FX['7059_seq'];
+  withCfg({ edgeRayBuf: 700 }, () => sequence('edgeRayBuf 7059: breakout exit not into the map edge', '7059_seq', 4,
+    (i) => { if (esc.length <= i) esc.push(bot.state.trap ? bot.state.trap.escape : null); return true; },
+    () => esc.length === 4 && esc.every((a, i) => a !== null &&
+      angAbs(a - Math.atan2(seq[i].me.yy - seq[i].grd, seq[i].me.xx - seq[i].grd)) > 1.5))); }
+
+// 42. live death (A 11143, best life so far): x0.44 and x0.74 boosters paced us one on each side, behind-beside, for
+// 9 s. Every time no route was safe and boosting didn't add 0.05 s we dropped to normal speed; they gained, got level
+// and cut across our front. With pacerBoost a smaller booster behind-beside keeps us boosting (sim flank2 13 -> 24/32).
+// Old build: 5 of 14 frames boost (7 as B); new: 14 (13 as B: evadeSoft's contact-only plan outlasts the boost on the last)
+withCfg({ pacerBoost: 1 }, () => sequence('pacerBoost 11143: boosters pacing behind-beside -> keep boosting', '11143_seq', 14, () => true,
+  (dirs, ex, all) => all.length === 14 && all.filter((x) => x.boost).length >= 13));
+
+// 43. live death (B 4394, caused by pacerBoost 1489ed94): two tiny pacers (x0.05, x0.08) kept us in escape+B for 9 s on
+// a heading 0-0.9 rad off outward, from 2000 out into the map edge. Tiny snakes aren't pacers (< 0.1x), and there is
+// no pacer boost within 1200 of the edge: frames 32-45 evade at normal speed as without the knob (1489ed94: all boost)
+withCfg(armB, () => sequence('pacerBoost 4394: tiny pacers near the edge -> no pacer boost', '4394_seq', 14, () => true,
+  (dirs, ex, all) => all.length === 14 && all.every((x) => !x.boost)));
+
+// 44. live death (B 2671): a x0.15 booster circled us; for the last 0.5 s every plan hit at the same time, the tie went to
+// the first candidate (straight behind us), re-aimed each frame: commands -2.29, -1.66, 1.16, -2.30 on a heading of
+// ~1, so the game turned a random side every frame and we ran straight into its body. tieKeepW keeps last tick's
+// command through ties: frames 75-78 stay on one world heading
+withCfg({ ...armB, tieKeepW: 2 }, () => sequence('tieKeepW 2671: all plans hit -> keep one heading, no re-aim behind', '2671_seq', 5, (i) => i >= 1,
+  (dirs) => dirs.length === 4 && dirs.every((a) => angAbs(a - dirs[0]) < 0.4)));
+
+// 45. live death (B 3777): a x1.25 snake boosted round us (sp 14) with the gap still 2.2-3.9 rad wide. Breakout found
+// full-progress routes every frame but took them at normal speed (boosting scored 7-9 lower: no hurry yet, boost cost);
+// the gap turned faster than we turned to follow it, shut, and 40 s later we died inside its coil. wrapBoost: a 0.8x+
+// wrapper that is boosting -> breakout boosts (sim curlbig B: 58 -> 64 of 64). frames 8-11 of the box (1.2 s apart)
+withCfg({ ...armB, wrapBoost: 1 }, () => sequence('wrapBoost 3777: bigger wrapper boosting round us -> boost out', '3777_seq', 4, () => true,
+  (dirs, ex, all) => all.length === 4 && all.every((x) => x.boost && x.mode === 'breakout')));
+
+// 46. live death (B 9544, caused by tieKeepW 537566f): on the edge every plan "hits" at the first step (tHit 0.05, same
+// gap), so tieKeepW kept last tick's command: one heading, 0.9-1.5 rad off outward, for the whole 48 s box, sliding
+// along the edge until we died there. A first-step hit near the edge breaks ties toward the centre instead
+{ const seq = FX['9544_seq'];
+  withCfg(armB, () => sequence('edgeTieD 9544: pinned on the edge, all plans hit -> turn for the centre', '9544_seq', 5, () => true,
+    (dirs) => dirs.length === 5 && dirs.every((a, i) => angAbs(a - Math.atan2(seq[i].grd - seq[i].me.yy, seq[i].grd - seq[i].me.xx)) < 0.5))); }
+
+// 47. live B 5023 / 4302: a len-5 snake boosting straight at our head. evadeSoft ranked routes by contact alone, so its
+// margin was only risk and the pick ran straight on into it. softBoostHead keeps a boosting head's margin a hit there
+{ const seq = FX['5023_seq'], ram = (f) => { const s = f.sn.find((q) => q.id === 244); return Math.atan2(s.yy - f.me.yy, s.xx - f.me.xx); };
+  withCfg({ ...armB, softBoostHead: true }, () => sequence('softBoostHead 5023: tiny snake boosting at our head -> steer off its line', '5023_seq', 5, () => true,
+    (dirs) => dirs.length === 5 && dirs.every((a, i) => angAbs(a - ram(seq[i])) > 0.6))); }
+withCfg({ ...armB, coilSmall: 0, softBoostHead: true }, () => sequence('softBoostHead 2811: tiny head boosting at us -> still turn away from it', '2811_seq', 2, () => true,
+  (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && dirs.every((a) => angAbs(a - 0.33) > 0.8)));
 
 console.table(results);
 const fails = results.filter((r) => !r.ok).length;

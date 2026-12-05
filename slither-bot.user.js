@@ -43,7 +43,10 @@
     margin: 16,
     headMargin: 36,
     headUncertainty: 0.25,
+    wrapBoost: 0,          // 1: a 0.8x+ snake wrapping us is boosting: breakout boosts too, however wide the gap
+    pacerBoost: 0,         // a smaller booster behind-beside us within 450: keep boosting unless clearly worse. 1: in breakout/evade, 2: also on safe plans
     edgeMargin: 100,
+    edgeRayBuf: 0,         // >0: trapCheck treats this band inside the edge as wall for outward rays
     unitsPerSp: 31.25,
     turnPerSec: 4.125,
     turnSafety: 0.97,
@@ -63,6 +66,8 @@
     encircleLen: 45,
     encircleRatio: 0.65,
     encircleMinLen: 20,    // live: newborn targets (len ~7) never died and drop next to nothing
+    encircleMaxMs: 20000,  // give up circling one target after this long
+    encircleCooldownMs: 0, // then leave that target alone this long (0: re-picked next frame, the old behaviour)
     crowdRadius: 700,
     crowdLimit: 3,
     coilLen: 80,
@@ -74,6 +79,7 @@
     fleeMs: 10000,         // keep moving away from a bigger snake this long after it pressed/wrapped us
     fleeW: 90,             // live: at 50 it went back to grazing beside the hunter and got re-wrapped
     predatorRange: 1100,   // a 1.5x+ bigger head this close and pointed at us starts the flee (live: hunter sat at 1000-1100)
+    predatorK: 1.5,        //   (how much bigger. live: 7038 and 5177 died wrapped by x1.47 / x1.44 snakes that fed beside us first)
     fleeHoldRange: 1300,   // flee doesn't run out while its head is this close (live: expired at ~1000, re-wrapped)
     holdW: 60,             // fully enclosed: bonus for spinning round the middle of the pocket
     breakStick: 60,        // trapped: bonus for staying on last tick's way out (live: swung between two exits)
@@ -90,14 +96,43 @@
     trailRange: 1600,      // enemies whose predicted new body (laid behind the moving head) is a hard obstacle
     boostCostPerSec: 12,   // food value lost per second of boosting (live: ~4 score/s at ~0.4 score per unit)
     keepW: 10,             // hysteresis: stick with the current heading unless something is clearly better
+    tieKeepW: 0,           // the same for plans that all hit (evade, evadeSoft): breaks near-ties toward last tick's command
+    edgeTieD: 400,         // ...but a hit at the first step within this of the edge breaks ties toward the map centre
     goalStick: 1.35,       // hysteresis: value bonus for the food pile we were already going for
     boostFoodMin: 40,      // boosting burns length: only for piles worth more than that
+    // aggression + food paths. defaults = the old bot; the nightly A/B arm B turns them on
+    pathFoodW: 0,          // >0: score the food the simulated head actually passes over (replaces the heading-angle foodScore)
+    eatR: 2.2,             // x body radius: live boxes, pellets 2-2.5 radii off the head path get eaten, 4+ never
+    bigNearR: 1500,        // a 1.2x bigger head this close blocks all hunting (encircle, cutoff)
+    encircleLenW: 1.5,     // encircle pull per target length (capped at encircleW)
+    tailGone: false,       // sims: an enemy's tail end pulls back along its body at (at least) base speed, so a ring
+                           // that looks closed opens at its tail. false = bodies are static over the whole horizon
+    tailSp: 4.5,           // assumed tail speed (sp units, base is ~5.8: slower = safe if it eats while circling)
+    evadeSoft: false,      // no safe route: rank routes by contact-free time and margin depth instead of the first margin hit
+    softBoostHead: false,  // ...but a boosting head's margin stays a hit there (unless we're already in it): ranked by contact
+                           // alone, the pick ran straight while a tiny snake boosted at our head (sim 'ram', live B 4302/5023:
+                           // evadeSoft on A 46 -> 29/64 alive; plain A keeps turning hard and they miss or hit our body)
+    coilSmall: 0,          // >0: only snakes under this x our length near and one pressing us: spin at normal speed
+    coilRange: 500,        //   (a pressing head this close)
+    coilMinK: 0.15,        //   (and at least this x our length: tinier ones never start or hold it)
+    coilSafeT: 1.0,        //   (the spin must stay clear of contact this long, s)
+    smallWrapK: 0,         // >0: wrapper under this x our length (and no 0.8x+ snake in the ring): breakout boosts
+                           // only when normal speed can't get out. 0 = boost as for any ring
+    hiddenLite: true,      // driveHidden: skip the game's redraw and its rAF re-queue in the steps we drive
+    driveHidden: true,     // hidden page (no animation frames): step the game's own frame function from our worker
+                           // ticker. live: without it snakes only moved when a packet landed (frozen, then jumps)
+                           // and the bot steered on stale positions all night
+    stuckReloadMs: 30000,  // respawn clicked but the client never connects (live: wedged 48 min): reload the page
+    startSoft: false,      // sims: a safety margin we're already inside (or will be before a new command lands) is
+                           // hit by every candidate in the first steps, so it can't tell them apart (live: all
+                           // "die" at 0.05-0.15 s, evade picks at random). for those only contact is a hit, the
+                           // margin is risk. false = margin is a wall
   };
 
   const state = {
     enabled: true, overlay: true, attack: true, boost: true, respawn: true,
     lastTarget: null, boosting: false, mode: 'idle',
-    encircle: null, coilSide: 0, trap: null, trapFrame: 0, breakDir: null,
+    encircle: null, coilSide: 0, shieldSide: 0, trap: null, trapFrame: 0, breakDir: null,
     lat: CFG.latency, cmdAng: null, cmdT: 0, cmdPending: false,
     lastDangerT: 0, edgeRate: 0, edgePrev: 0, edgeT: 0, deep: false, decideMs: 0,
     snap: null, snaps: [], deathLog: [], spawnT: 0, lifeSum: 0, lives: 0, killsTotal: 0, lastKills: 0,
@@ -110,6 +145,8 @@
 
   // ---------------------------------------------------------------- helpers
   const TAU = Math.PI * 2;
+  const SPINS = [{ spin: 1 }, { spin: -1 }];   // shared spin candidates (no per-tick allocation)
+  const NO_HEADS = [];
   const angNorm = (a) => { a %= TAU; if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU; return a; };
   const angDiff = (a, b) => angNorm(a - b);
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -133,7 +170,8 @@
 
   // ---------------------------------------------------------------- world model
   class Grid {
-    constructor(cell) { this.cell = cell; this.map = new Map(); }
+    // rSkip: segments thinner than this are left out of gap() (the shield ignores pest bodies once spinning)
+    constructor(cell) { this.cell = cell; this.map = new Map(); this.rSkip = 0; }
     key(cx, cy) { return cx * 73856093 ^ cy * 19349663; }
     add(seg) {
       const c = this.cell;
@@ -142,8 +180,8 @@
       if (!b) { b = []; this.map.set(k, b); }
       b.push(seg);
     }
-    // kMax: ignore predicted segments (s.k) that won't exist yet at that simulation step
-    gap(x, y, myR, margin, kMax = Infinity) {
+    // kMax: trail segments laid after step kMax don't exist yet; kNow: body segments gone by step kNow (tail) are skipped
+    gap(x, y, myR, margin, kMax = Infinity, kNow = 0) {
       const c = this.cell;
       const cx = Math.floor(x / c), cy = Math.floor(y / c);
       let best = Infinity;
@@ -153,7 +191,7 @@
           if (!b) continue;
           for (let n = 0; n < b.length; n++) {
             const s = b[n];
-            if (s.k > kMax) continue;
+            if (s.k > kMax || s.g < kNow || s.r < this.rSkip) continue;
             const d = Math.sqrt(segDist2(x, y, s.ax, s.ay, s.bx, s.by)) - (s.r + myR + margin);
             if (d < best) best = d;
           }
@@ -161,7 +199,7 @@
       }
       return best;
     }
-    hitId(x, y, myR, kMax = Infinity) {
+    hitId(x, y, myR, kMax = Infinity, kNow = 0) {
       const c = this.cell;
       const cx = Math.floor(x / c), cy = Math.floor(y / c);
       for (let i = -1; i <= 1; i++) {
@@ -170,7 +208,7 @@
           if (!b) continue;
           for (let n = 0; n < b.length; n++) {
             const s = b[n];
-            if (s.k > kMax) continue;
+            if (s.k > kMax || s.g < kNow) continue;
             const rr = s.r + myR;
             if (segDist2(x, y, s.ax, s.ay, s.bx, s.by) < rr * rr) return s.sid;
           }
@@ -189,6 +227,8 @@
     const grid = new Grid(cell);
     const heads = [], enemies = [], dyingFood = [];
     const mx = me.xx, my = me.yy;
+    // tailGone: each body segment gets g = the sim step by which the tail has pulled back past it
+    const gStep = CFG.tailGone ? CFG.tailSp * CFG.unitsPerSp * CFG.simDt : 0;
 
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
@@ -205,29 +245,33 @@
       const pts = s.pts;
       // bend = net turning of the body part near us: ~0 for a body passing straight by, large for one
       // curling around us (whatever our position inside the curl); bc = centroid of that part
-      let px = null, py = null, pa = null, bend = 0, bcx = 0, bcy = 0, bn = 0;
+      let px = null, py = null, pa = null, bend = 0, bcx = 0, bcy = 0, bn = 0, L = r;
       for (let k = 0; k < pts.length; k++) {
         const p = pts[k];
         if (p.dying) { px = null; pa = null; continue; }
         if (px !== null) {
-          grid.add({ ax: px, ay: py, bx: p.xx, by: p.yy, r, sid: s.id });
+          if (gStep) L += Math.hypot(p.xx - px, p.yy - py);
+          grid.add({ ax: px, ay: py, bx: p.xx, by: p.yy, r, sid: s.id, g: gStep ? L / gStep : undefined });
           const ddx = p.xx - mx, ddy = p.yy - my;
           if (ddx * ddx + ddy * ddy < CFG.trapRange * CFG.trapRange) {
             const a = Math.atan2(p.yy - py, p.xx - px);
             if (pa !== null) bend += angDiff(a, pa);
             pa = a; bcx += p.xx; bcy += p.yy; bn++;
           } else pa = null;
-        } else grid.add({ ax: p.xx, ay: p.yy, bx: p.xx, by: p.yy, r, sid: s.id });
+        } else grid.add({ ax: p.xx, ay: p.yy, bx: p.xx, by: p.yy, r, sid: s.id, g: gStep ? L / gStep : undefined });
         px = p.xx; py = p.yy;
       }
-      if (px !== null) grid.add({ ax: px, ay: py, bx: s.xx, by: s.yy, r: r + 2, sid: s.id });
+      if (px !== null) {
+        if (gStep) L += Math.hypot(s.xx - px, s.yy - py);
+        grid.add({ ax: px, ay: py, bx: s.xx, by: s.yy, r: r + 2, sid: s.id, g: gStep ? L / gStep : undefined });
+      }
       const dist = Math.hypot(hdx, hdy);
       const e = {
         s, id: s.id, x: s.xx, y: s.yy, ang: s.ang,
         wang: typeof s.wang === 'number' ? s.wang : s.ang,
         v: (s.sp || 5.8) * CFG.unitsPerSp, om: turnRate(s), r,
         dist, len: s.sct || pts.length, boosting: (s.sp || 0) > 7.5,
-        bend, bcx: bn ? bcx / bn : s.xx, bcy: bn ? bcy / bn : s.yy,
+        bend, bcx: bn ? bcx / bn : s.xx, bcy: bn ? bcy / bn : s.yy, bodyL: L,
       };
       enemies.push(e);
       // heads for prediction: extend range vs v4 — predict all snakes within 2400 units
@@ -259,7 +303,7 @@
     }
 
     return {
-      grid, cell, heads, enemies, foods, nearFoods: foods.filter((f) => f.d <= 700),
+      grid, cell, heads, enemies, foods, nearFoods: foods.filter((f) => f.d <= 700), gStep,
       cx: window.grd, cy: window.grd,
       edgeR: window.flux_grd || window.real_flux_grd || window.grd * 0.98,
     };
@@ -273,6 +317,7 @@
     const dt = CFG.simDt;
     const lagK = world.lagK;
     const n = steps + lagK;
+    world.trailEnd = steps;
     const mySpeed = (me.sp || 5.8) * CFG.unitsPerSp;
     const aimX = me.xx + Math.cos(me.ang) * mySpeed * 0.5;
     const aimY = me.yy + Math.sin(me.ang) * mySpeed * 0.5;
@@ -298,11 +343,25 @@
       e.right = e.dist < 1600 ? arc(2, e.v) : null;
       e.lunge = e.dist < 900 ? arc(3, Math.max(e.v, CFG.boostSp * CFG.unitsPerSp)) : null;
       if (e.dist < CFG.trailRange) {
-        const m = e.main;
+        const m = e.main, gs = world.gStep, gj = e.v * dt / gs;
+        // tailGone: a piece of trail lasts only until the tail (bodyL behind the head) has caught up with it:
+        // a long snake's trail stays all horizon, a small snake's is just its short body sliding along
         for (let j = 1; j <= n; j++) {
-          world.trail.add({ ax: m[j * 2 - 2], ay: m[j * 2 - 1], bx: m[j * 2], by: m[j * 2 + 1], r: e.r, sid: e.id, k: j - lagK });
+          world.trail.add({ ax: m[j * 2 - 2], ay: m[j * 2 - 1], bx: m[j * 2], by: m[j * 2 + 1], r: e.r, sid: e.id, k: j - lagK,
+            g: gs ? e.bodyL / gs + j * gj : undefined });
         }
       }
+    }
+    // startSoft: which margins we're already in, or will be before a new command lands (reach0)
+    world.bodySlack = world.trailSlack = 0;
+    for (const e of world.heads) e.in0 = false;
+    if (!CFG.startSoft) return;
+    const myR = bodyRadius(me), reach0 = mySpeed * state.lat;
+    if (world.grid.gap(me.xx, me.yy, myR, CFG.margin) < reach0) world.bodySlack = CFG.margin;
+    if (world.trail.gap(me.xx, me.yy, myR, CFG.margin, Math.round(state.lat / dt)) < reach0) world.trailSlack = CFG.margin;
+    for (const e of world.heads) {
+      const rr = e.r + myR + CFG.headMargin + Math.min(160, e.v * lagK * dt * CFG.headUncertainty);
+      e.in0 = Math.hypot(me.xx - e.main[lagK * 2], me.yy - e.main[lagK * 2 + 1]) - rr < reach0;
     }
   }
 
@@ -314,10 +373,10 @@
     const myR = bodyRadius(me);
     let x = me.xx, y = me.yy, a = me.ang, k0 = 0;
     // soft: path enters a place an enemy could reach by turning hard or lunging (not just its likely path)
-    let minGap = Infinity, risk = 0, soft = false;
+    let minGap = Infinity, risk = 0, soft = false, food = 0, gd2 = Infinity;
     let path = wantPath ? [[x, y]] : null;
     if (from) {
-      x = from.x; y = from.y; a = from.a; k0 = from.k; minGap = from.minGap; risk = from.risk; soft = from.soft;
+      x = from.x; y = from.y; a = from.a; k0 = from.k; minGap = from.minGap; risk = from.risk; soft = from.soft; food = from.food; gd2 = from.gd2;
       if (wantPath && from.path) path = from.path.slice();
     }
     const edgeLimit = world.edgeR - myR - CFG.edgeMargin - world.edgeShrink;
@@ -330,6 +389,10 @@
     // an enemy's worst-case move only vetoes a path if it lands before we could react to it;
     // later ones are a risk cost (we re-plan every tick and will see them coming)
     const softT = CFG.reactTime + state.lat;
+    // path food: pellets the head passes over, sooner ones worth more (later ones may be gone)
+    const stamp = FG.m ? ++FG.stamp : 0;
+    // and how close the path gets to the long-range food goal (a detour that eats on the way still counts)
+    const gx = world.goalX, gy = world.goalY;
 
     for (let k = k0 + 1; k <= end; k++) {
       const t = k * dt;
@@ -348,15 +411,15 @@
 
       const ex = x - world.cx, ey = y - world.cy;
       const ed = edgeLimit - Math.sqrt(ex * ex + ey * ey);
-      if (ed < 0) return { tHit: t, minGap: ed, risk, soft, path };
+      if (ed < 0) return { tHit: t, minGap: ed, risk, soft, path, food, gd2 };
       let g = ed + CFG.edgeMargin;
-
-      const bg = world.grid.gap(x, y, myR, CFG.margin);
-      if (bg < 0) return { tHit: t, minGap: bg, risk, soft, path };
+      // startSoft: inside a margin we started in, only contact is a hit; the depth into the margin is risk
+      const bg = world.grid.gap(x, y, myR, CFG.margin, Infinity, k);
+      if (bg < 0) { if (bg < -world.bodySlack) return { tHit: t, minGap: bg, risk, soft, path, food, gd2 }; risk -= bg / CFG.margin * dt * 2; }
       if (bg < g) g = bg;
 
-      const tg = world.trail.gap(x, y, myR, CFG.margin, k);
-      if (tg < 0) return { tHit: t, minGap: tg, risk, soft, path };
+      const tg = world.trail.gap(x, y, myR, CFG.margin, k, k);
+      if (tg < 0) { if (tg < -world.trailSlack) return { tHit: t, minGap: tg, risk, soft, path, food, gd2 }; risk -= tg / CFG.margin * dt * 2; }
       if (tg < g) g = tg;
 
       const late = 1.3 - t / curHorizon;
@@ -370,7 +433,9 @@
         const lim = g + rr;
         if (d2 < lim * lim) {
           const d = Math.sqrt(d2) - rr;
-          if (d < 0) return { tHit: t, minGap: d, risk, soft, path };
+          // startSoft (in0): the head's margin + uncertainty is risk, its core is a hit
+          if (d < (h.in0 ? h.r + myR - rr : 0)) return { tHit: t, minGap: d, risk, soft, path, food, gd2 };
+          if (d < 0) risk -= d / (rr - h.r - myR) * dt * 4;
           g = d;
         }
         if (h.id === ignoreId) continue;
@@ -391,16 +456,28 @@
         }
       }
       if (g < minGap) minGap = g;
+      if (stamp) {
+        food += eatAt(x, y, stamp) * (1 - 0.5 * t / curHorizon);
+        const qx = x - gx, qy = y - gy, q2 = qx * qx + qy * qy;
+        if (q2 < gd2) gd2 = q2;
+      }
     }
-    return { tHit: end >= steps ? curHorizon : Infinity, minGap, risk, soft, path, x, y, a, k: end };
+    return { tHit: end >= steps ? curHorizon : Infinity, minGap, risk, soft, path, food, gd2, x, y, a, k: end };
   }
 
   // ---------------------------------------------------------------- encirclement check
   function trapCheck(me, world, prevEscape, vEsc) {
     const N = 48, step = 40;
     const myR = bodyRadius(me);
+    // edgeRayBuf: the band this wide inside the map edge is wall too, for rays heading outward. The rays only reach
+    // trapRange, so an edge 2000 out looked like open space: breakout ran for it and we were pinned there (d7059: the
+    // exit pointed 0.03 rad off the edge from 2025 out; also 4279, 3590). Outward only: alongside a wall the rays
+    // still see the open half (~3.1 rad), so a nearby edge alone never reads as trapped
+    const edgeLim = world.edgeR - myR, bufLim = edgeLim - CFG.edgeRayBuf;
+    const myRc = Math.hypot(me.xx - world.cx, me.yy - world.cy);
     // two views per ray. hitAll: every predicted head path counts as body already laid: a ring that is
-    // closing reads as closed (wrapped / trapped / how urgent). hit: a predicted path counts only where
+    // closing reads as closed (wrapped / trapped / how urgent); tailGone: only the part still there at the end
+    // of the prediction, so a small snake's sweep is not a ring. hit: a predicted path counts only where
     // the head gets there before we could pass at escape speed: which ways are still open (live: a
     // same-size snake circling close swept its predicted path over every exit; it died with exits open)
     const hit = new Array(N), hitAll = new Array(N);
@@ -413,11 +490,15 @@
       for (let r = 60; r <= CFG.trapRange; r += step) {
         const x = me.xx + ca * r, y = me.yy + sa * r;
         // map edge (-1) and bodies end both views
-        const solid = Math.hypot(x - world.cx, y - world.cy) > world.edgeR - myR ? -1 : world.grid.hitId(x, y, myR);
-        const id = solid ?? world.trail.hitId(x, y, myR);
+        const rc = Math.hypot(x - world.cx, y - world.cy);
+        const solid = rc > edgeLim || (rc > bufLim && rc > myRc + 60) ? -1 : world.grid.hitId(x, y, myR);
+        const id = solid ?? world.trail.hitId(x, y, myR, Infinity, world.trailEnd);
         if (id === null) continue;
         if (!all) { all = true; dAll = r; if (id !== -1) byId.set(id, (byId.get(id) || 0) + 1); }
-        if (solid !== null || world.trail.hitId(x, y, myR, (r / vEsc + 0.3) / CFG.simDt) !== null) { d = r; break; }
+        // open view: a body the tail has pulled back from by the time we get there (tailGone) is no wall
+        const kr = (r / vEsc + 0.3) / CFG.simDt;
+        if ((solid !== null && (solid === -1 || !CFG.tailGone || world.grid.hitId(x, y, myR, Infinity, kr) !== null))
+          || world.trail.hitId(x, y, myR, kr, kr) !== null) { d = r; break; }
       }
       hit[i] = d; hitAll[i] = dAll;
       if (dAll < CFG.trapRange) blocked++;
@@ -471,12 +552,61 @@
     const blockedD = hitAll.filter((d) => d < CFG.trapNear);
     const ring = (blockedD.length ? blockedD : hitAll.filter((d) => d < CFG.trapRange)).sort((a, b) => a - b);
     const ringR = ring.length ? ring[ring.length >> 1] : 600;
-    return { coverage, escape, gapWidth, farGap, openGap, farOut, hit, wrapId, wrapFrac, wrapping, ringR, pocket };
+    return { coverage, escape, gapWidth, farGap, openGap, farOut, hit, wrapId, wrapFrac, wrapping, ringR, pocket, byId };
   }
   // free distance along a heading, from the last trapCheck rays
   const rayAt = (trap, a) => trap.hit[Math.round(((a + TAU) % TAU) / TAU * trap.hit.length) % trap.hit.length];
 
   // ---------------------------------------------------------------- goals
+  // ---------------------------------------------------------------- food grid (path food)
+  // flat grid of the pellets we could reach this frame, rebuilt once per frame (counting sort into typed arrays,
+  // reused across frames). simulate() asks it which pellets the head passes over: nothing allocated per candidate
+  const FG = { m: 0, n: 0, cs: 64, ox: 0, oy: 0, eatR2: 0, stamp: 0,
+    start: new Int32Array(1), fill: new Int32Array(1), idx: new Int32Array(64), cellOf: new Int32Array(64),
+    fx: new Float64Array(64), fy: new Float64Array(64), fv: new Float64Array(64), seen: new Int32Array(64) };
+  function buildFoodGrid(me, foods, reach) {
+    const eatR = CFG.eatR * bodyRadius(me), cs = Math.max(48, Math.ceil(eatR));
+    const n = Math.ceil(2 * reach / cs) + 1, nc = n * n;
+    FG.cs = cs; FG.n = n; FG.ox = me.xx - reach; FG.oy = me.yy - reach; FG.eatR2 = eatR * eatR; FG.stamp = 0;
+    if (FG.start.length < nc + 1) { FG.start = new Int32Array(nc + 1); FG.fill = new Int32Array(nc); }
+    if (FG.fx.length < foods.length) {
+      const L = foods.length * 2;
+      for (const k of ['idx', 'cellOf', 'seen']) FG[k] = new Int32Array(L);
+      for (const k of ['fx', 'fy', 'fv']) FG[k] = new Float64Array(L);
+    }
+    FG.start.fill(0, 0, nc + 1);
+    let m = 0;
+    for (const f of foods) {
+      const i = Math.floor((f.x - FG.ox) / cs), j = Math.floor((f.y - FG.oy) / cs);
+      if (i < 0 || j < 0 || i >= n || j >= n) continue;
+      const c = j * n + i;
+      FG.fx[m] = f.x; FG.fy[m] = f.y; FG.fv[m] = f.v; FG.cellOf[m] = c; FG.seen[m] = 0; m++;
+      FG.start[c + 1]++;
+    }
+    for (let c = 0; c < nc; c++) { FG.start[c + 1] += FG.start[c]; FG.fill[c] = FG.start[c]; }
+    for (let q = 0; q < m; q++) FG.idx[FG.fill[FG.cellOf[q]]++] = q;
+    FG.m = m;
+  }
+  // value of the not-yet-eaten pellets within eat range of (x, y); marks them eaten for this sim (stamp)
+  function eatAt(x, y, stamp) {
+    const cs = FG.cs, n = FG.n, cx = Math.floor((x - FG.ox) / cs), cy = Math.floor((y - FG.oy) / cs);
+    let sum = 0;
+    for (let j = cy - 1; j <= cy + 1; j++) {
+      if (j < 0 || j >= n) continue;
+      for (let i = cx - 1; i <= cx + 1; i++) {
+        if (i < 0 || i >= n) continue;
+        const c = j * n + i;
+        for (let p = FG.start[c], e = FG.start[c + 1]; p < e; p++) {
+          const q = FG.idx[p];
+          if (FG.seen[q] === stamp) continue;
+          const dx = FG.fx[q] - x, dy = FG.fy[q] - y;
+          if (dx * dx + dy * dy < FG.eatR2) { FG.seen[q] = stamp; sum += FG.fv[q]; }
+        }
+      }
+    }
+    return sum;
+  }
+
   function foodScore(me, world, target, turnR) {
     let total = 0;
     const lx = Math.cos(me.ang - Math.PI / 2), ly = Math.sin(me.ang - Math.PI / 2);
@@ -586,22 +716,28 @@
   function encircleTarget(me, world) {
     const myLen = me.sct || me.pts.length;
     if (myLen < CFG.encircleLen) { state.encircle = null; return null; }
+    const now = performance.now(), skip = state.encircleSkip;
     let cur = state.encircle && world.enemies.find((e) => e.id === state.encircle.id);
     if (!cur) {
       state.encircle = null;
       let pick = null;
       for (const e of world.enemies) {
         if (e.dist > 700 || e.len > myLen * CFG.encircleRatio || e.len < CFG.encircleMinLen) continue;
+        if (skip && e.id === skip.id && now < skip.until) continue;
         if (!pick || e.dist < pick.dist) pick = e;
       }
       if (!pick) return null;
       let bodyLen = 0;
       const p = me.pts;
       for (let i = 1; i < p.length; i++) bodyLen += Math.hypot(p[i].xx - p[i - 1].xx, p[i].yy - p[i - 1].yy);
-      state.encircle = { id: pick.id, R: clamp(bodyLen / TAU * 0.85, 140, 700), since: performance.now() };
+      state.encircle = { id: pick.id, R: clamp(bodyLen / TAU * 0.85, 140, 700), since: now };
       cur = pick;
     }
-    if (cur.dist > 1100 || performance.now() - state.encircle.since > 20000) { state.encircle = null; return null; }
+    if (cur.dist > 1100) { state.encircle = null; return null; }
+    if (now - state.encircle.since > CFG.encircleMaxMs) {
+      state.encircleSkip = { id: cur.id, until: now + CFG.encircleCooldownMs };
+      state.encircle = null; return null;
+    }
     state.encircle.R = Math.max(90 + cur.r * 2, state.encircle.R * 0.997);
     const R = state.encircle.R;
     const cx = cur.x + Math.cos(cur.ang) * cur.v * 0.3, cy = cur.y + Math.sin(cur.ang) * cur.v * 0.3;
@@ -620,6 +756,8 @@
     world.lagK = clamp(Math.round(state.lat * 0.5 / CFG.simDt), 0, 4);
     world.trail = new Grid(world.cell);
     predictHeads(me, world, Math.round(curHorizon / CFG.simDt));
+    if (CFG.pathFoodW > 0) buildFoodGrid(me, world.foods, curHorizon * CFG.boostSp * CFG.unitsPerSp + 100);
+    else FG.m = 0;
     const now = performance.now();
 
     if (state.edgePrev && now > state.edgeT) {
@@ -665,7 +803,7 @@
     else if (!state.flee) {
       // every recorded wrap began with a much bigger head coming our way while we fed: leave before it curls
       for (const h of world.heads) {
-        if (h.len < Math.max(myLen * 1.5, myLen + 30) || h.dist > CFG.predatorRange) continue;
+        if (h.len < Math.max(myLen * CFG.predatorK, myLen + 30) || h.dist > CFG.predatorRange) continue;
         if (Math.cos(angDiff(h.ang, Math.atan2(me.yy - h.y, me.xx - h.x))) > 0.6) { state.flee = { id: h.id, until: now + CFG.fleeMs }; break; }
       }
     }
@@ -707,7 +845,15 @@
     const hunting = myLen >= CFG.huntLen;
     // attacking (circling a small snake, chasing a cut) keeps us busy in one spot: exactly when a bigger
     // snake coils around both of us (live death). only hunt with no bigger snake around
-    const bigNear = world.heads.some((h) => h.len > myLen * 1.2 && h.dist < 1500);
+    const bigNear = world.heads.some((h) => h.len > myLen * 1.2 && h.dist < CFG.bigNearR);
+    // pacerBoost: smaller boosters pacing us from behind-beside (live A 11143: x0.44 and x0.74 one each side for 9 s;
+    // B 6548, B 7031) only got level and cut across our front once we dropped to normal speed. Matching their speed
+    // costs ~4 score/s; in the sim's flank2 every run that kept boosting lived
+    // Not for tiny ones (< 0.1x) or within 1200 of the edge: live B 4394 boosted 9 s with two x0.05-0.08 pacers on a
+    // heading 0-0.9 rad off the outward direction, from 2000 out, into the map edge
+    const pacer = CFG.pacerBoost > 0 && world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) > 1200 &&
+      world.heads.some((h) => h.boosting && h.dist < 450 && h.len < myLen && h.len >= myLen * 0.1 &&
+        Math.abs(angDiff(Math.atan2(h.y - me.yy, h.x - me.xx), me.ang)) > 1.3);
     const calm = !trapped && !pressed && !bigNear && !fleeE && threat <= 1 && now - state.lastDangerT > CFG.attackCooldown * 1000;
     let attack = null;
     if (chaser) {
@@ -722,7 +868,7 @@
     else {
       const enc = encircleTarget(me, world);
       // weight by what the kill drops (live: 136s of circling small snakes for 1 kill lost to plain feeding)
-      if (enc) attack = { kind: 'encircle', b: enc.b, x: enc.x, y: enc.y, w: Math.min(CFG.encircleW, 1.5 * enc.len), R: enc.R, id: enc.id };
+      if (enc) attack = { kind: 'encircle', b: enc.b, x: enc.x, y: enc.y, w: Math.min(CFG.encircleW, CFG.encircleLenW * enc.len), R: enc.R, id: enc.id };
       else if (hunting) {
         const icp = findCut(900);
         if (icp) attack = { kind: 'cutoff', b: icp.b, x: icp.x, y: icp.y, w: CFG.attackW, id: icp.e.id, boost: !!icp.boost };
@@ -732,6 +878,8 @@
 
     const goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed);
     state.lastGoal = goal;
+    world.goalX = goal ? goal.x : 1e9; world.goalY = goal ? goal.y : 1e9;
+    const goalReach = goal ? Math.min(goal.d, speed * curHorizon) : 1;
     const jackpot = !!goal && goal.sum >= CFG.jackpot;
     const goalW = goal ? clamp(goal.sum / CFG.goalDiv, 4, CFG.goalMaxW) * (closed ? 0.05 : fleeE || trapped ? 0.15 : defensive ? (jackpot ? 0.7 : 0.3) : 1) : 0;
 
@@ -761,22 +909,34 @@
     if (state.lastTarget !== null) cands.push({ target: state.lastTarget });
 
     const foodMul = trapped ? 0.1 : coil ? 0.2 : fleeE ? 0.3 : 1;
+    // tie-break for plans that all hit (tieKeepW): last tick's command, except a hit at the very first step near the
+    // edge: there we are already in its margin, every plan "hits" at once, and keeping the command held us pressed
+    // into it (live B 9544: 48 s sliding along the edge on one heading, then dead; the old tie went straight behind)
+    const edgeIn = world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) < CFG.edgeTieD;
+    const inAng = Math.atan2(world.cy - me.yy, world.cx - me.xx);
+    const keepOf = (dir, spin) => state.lastTarget === null || spin ? 0 : Math.cos(angDiff(dir, state.lastTarget));
+    const tieOf = (dir, spin, tHit) => edgeIn && tHit <= CFG.simDt + 1e-6 ? (spin ? 0 : Math.cos(angDiff(dir, inAng))) : keepOf(dir, spin);
     const openW = threat || defensive ? 12 : 4;
     const spaceW = CFG.spaceW * (pressed || trapped || threat || fleeE ? 3 : 1);
 
     // noHold: a plan that only starts spinning after its first leg (we only ever run the first leg)
     function evaluate(sim, dir, spin, noHold) {
       const safe = sim.tHit >= curHorizon;
-      if (!safe) return { safe, score: -1000 + sim.tHit * 100 + sim.minGap * 0.01 - sim.risk * 10 };
-      const food = foodScore(me, world, dir, turnR) * foodMul * CFG.foodLocalW;
+      // tieKeepW: when every plan hits, ties (all at 0.25 s, same gap) went to the first candidate, aimed straight behind
+      // us. Re-aimed each tick, the game turned a random side every frame and we went straight into the hit:
+      // in the last 15 frames of 36 death boxes 30% of commands were within 0.14 rad of straight behind (2% earlier)
+      if (!safe) return { safe, score: -1000 + sim.tHit * 100 + sim.minGap * 0.01 - sim.risk * 10 + CFG.tieKeepW * tieOf(dir, spin, sim.tHit) };
+      const keep = keepOf(dir, spin);
+      const food = (FG.m ? sim.food * CFG.pathFoodW : foodScore(me, world, dir, turnR) * CFG.foodLocalW) * foodMul;
       const open = clamp(sim.minGap / 250, 0, 1);
-      const keep = state.lastTarget === null || spin ? 0 : Math.cos(angDiff(dir, state.lastTarget));
       let att = 0;
       if (attack && sim.minGap > CFG.attackGap) {
         if (!spin && attack.b !== null) att = attack.w * gauss(angDiff(dir, attack.b), 0.22);
         else if (spin && attack.kind === 'counter' && spin === attack.spin) att = attack.w * 0.7;
       }
-      const gb = goal && !spin ? goalW * gauss(angDiff(dir, goal.b), 0.25) : 0;
+      // path mode: share of the possible approach to the goal this path makes (closest point, not end heading)
+      const gb = !goal ? 0 : FG.m ? goalW * clamp((goal.d - Math.sqrt(sim.gd2)) / goalReach, 0, 1)
+        : !spin ? goalW * gauss(angDiff(dir, goal.b), 0.25) : 0;
       // enclosed: no escape heading exists and "away from the hunter" points into its ring
       const esc = (trapped || pressed) && !spin && !closed ? (trapped ? 150 : bigWrap ? 100 : 60) * gauss(angDiff(dir, trap.escape), 0.25) : 0;
       const space = spaceW * rayAt(trap, dir) / CFG.trapRange;
@@ -809,8 +969,67 @@
     // Trapped: bodies are modelled as standing still and we only look ~2 s ahead, so a closing ring
     // looks safe to stay inside forever. Getting out is the goal: score every route by how far it gets
     // through the open side of the ring, at normal and at boost speed, and take the best one.
+    // contact-only view (evadeSoft): margins and head uncertainty become risk, only touching is a hit.
+    // bodyOnly (coilSmall): only bodies already there count; predicted head paths are left out. rSkip: and bodies
+    // thinner than that too
+    const contactOnly = (fn, bodyOnly, rSkip = 0) => {
+      const bs = world.bodySlack, ts = world.trailSlack, hs = world.heads;
+      world.bodySlack = CFG.margin; world.trailSlack = bodyOnly ? Infinity : CFG.margin; world.grid.rSkip = rSkip;
+      if (bodyOnly) world.heads = NO_HEADS; else for (const h of hs) { h.in1 = h.in0; h.in0 = h.in0 || !(CFG.softBoostHead && h.boosting); }
+      try { fn(); } finally {
+        world.bodySlack = bs; world.trailSlack = ts; world.grid.rSkip = 0;
+        if (bodyOnly) world.heads = hs; else for (const h of hs) h.in0 = h.in1;
+      }
+    };
+
+    // coilSmall: only snakes under coilSmall x our length around and one pressing us (flankers, a curler, a ring of
+    // small boosters): spin at normal speed, and keep spinning while one stays in range (in the sim the shield
+    // flickered off whenever the trap view relaxed for a tick, and came back spinning the other way). Our turning circle is tighter than theirs at boost and the coil of our own
+    // body walls our head in; breaking out only races them at the same speed until they cut in (live 3846: 5 s of
+    // boosting between two x0.19 flankers, then evade, dead. tools/sim.js flank2: 12/32 survive as A, 31/32 spinning).
+    // coilMinK: live, the first three shields were all against x0.03-0.11 snakes at normal speed; we spun 4 s as a
+    // predictable target and ran into them (B 1724, 1819, 2349). Snakes that tiny are no flanking threat
+    let shield = null;
+    if (CFG.coilSmall > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
+      let pest = null;
+      for (const h of world.heads) {
+        if (h.dist > CFG.crowdRadius) continue;
+        if (h.len >= myLen * CFG.coilSmall) { pest = null; break; }
+        if (h.dist < CFG.coilRange && h.len >= myLen * CFG.coilMinK && (!pest || h.dist < pest.dist)) pest = h;
+      }
+      // a bigger body in the ring (its head far off) could close round the coil
+      if (pest) for (const [id, n] of trap.byId) {
+        const e = id === -1 ? null : world.enemies.find((q) => q.id === id);
+        if (e && n >= trap.hit.length / 8 && e.len >= myLen * CFG.coilSmall) { pest = null; break; }
+      }
+      if (pest) {
+        // keep the side we spin to (flipping sides cancels the turn: in the sim it went straight on and died);
+        // a new shield turns away from the nearest pest. Once spinning, half the clear time keeps it going.
+        // Only bodies already there veto the spin: a small head can't follow us into the coil without dying on it
+        // (with predicted heads as hits the spin flickered off between flankers and we died going straight).
+        // Once spinning, a pest's body doesn't either: lying against the coil is all it can do, and the model's
+        // contact (r + r, ~15% wider than the game's) reads that as a hit on our next lap. Live, every shield ended
+        // that way: the veto dropped us to evade, evade turned out of the coil, and we died on the pest
+        // (B 1724, 1819, 2349, 6987; in 6987 the pest was boosting head first into our coil when we left it)
+        // a "closed" ring made of small snakes only (often one tiny booster's predicted path, 6987) is no reason to
+        // stop either: spinning is what we'd do in a closed pocket anyway
+        const Lp = myLen * CFG.coilSmall;
+        const rSkip = state.shieldSide && Lp < 520 ? 14.5 * (1 + (Lp - 2) / 106) + 1 : 0;   // bodyRadius at that length
+        const pref = state.shieldSide || (angDiff(Math.atan2(pest.y - me.yy, pest.x - me.xx), me.ang) > 0 ? -1 : 1);
+        let alt = null;
+        contactOnly(() => {
+          for (const cand of SPINS) {
+            const r = { cand, dir: angNorm(me.ang + cand.spin * 1.2), sim: simulate(me, world, cand, speed, omega, state.overlay), safe: false, score: 0 };
+            if (cand.spin === pref) shield = r; else alt = r;
+          }
+        }, true, rSkip);
+        if (shield.sim.tHit < (state.shieldSide ? CFG.coilSafeT * 0.5 : CFG.coilSafeT)) shield = alt.sim.tHit >= CFG.coilSafeT ? alt : null;
+      }
+    }
+    state.shieldSide = shield ? shield.cand.spin : 0;
+
     let breakout = null;
-    if (trapped && !closed) {
+    if (trapped && !closed && !shield) {
       const N = trap.hit.length;
       const progress = (sim) => {
         if (sim.tHit < curHorizon) return 0;
@@ -846,13 +1065,24 @@
       // "progress" further, so comparing scores alone would burn length on every breakout
       const nOk = bestN && bestN.progress >= 0.25;
       if (nOk) breakout = bestN;
+      // smallWrapK: a ring of small snakes only (no 0.8x+ snake on a quarter of the rays): leave at normal speed
+      // unless only boosting gets out. they boost as fast as we do, so it buys no distance, it burns length, and at
+      // 14 sp among small heads a lag jump lands on one (live: 3573, 3787 both died boosting out into a tiny head)
+      let smallRing = CFG.smallWrapK > 0 && !!wrapE && wrapE.len < myLen * CFG.smallWrapK;
+      if (smallRing) for (const [id, n] of trap.byId) {
+        const e = id === -1 ? null : world.enemies.find((q) => q.id === id);
+        if (n >= N / 4 && e && e.len >= myLen * 0.8) { smallRing = false; break; }
+      }
       // a snake wrapping us is actively closing the gap: speed wins there even when the gap still looks wide
-      if (bestB && bestB.progress >= 0.25 && (!nOk || ((hurry > 0 || wrapped) && bestB.score > bestN.score))) breakout = bestB;
+      // wrapBoost: a bigger wrapper boosting round us turns the gap faster than we turn to follow it (live B 3777: x1.25 at
+      // sp 14, gap 2.2-3.9 rad, full-progress routes every frame, taken at normal speed for 5 s until it shut)
+      const wrapB = CFG.wrapBoost > 0 && bigWrap && wrapE.boosting;
+      if (bestB && bestB.progress >= 0.25 && (!nOk || pacer || wrapB || (!smallRing && (hurry > 0 || wrapped) && bestB.score > bestN.score))) breakout = bestB;
     }
     state.breakDir = breakout ? breakout.dir : null;
 
     // Two-stage search: swerve A then B for tight situations
-    const tight = !breakout && (!bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
+    const tight = !breakout && !shield && (!bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
     state.deep = false;
     if (tight) {
       state.deep = true;
@@ -878,7 +1108,21 @@
       }
     }
 
-    let choice = breakout || bestStrict || bestSafe || bestAny;
+    // evadeSoft: nothing survives, often because every route enters a safety margin before a new command can land
+    // (live 2811: a tiny head boosting at us from 230; every candidate "died" at 0.25 s with tied scores, so the pick
+    // was arbitrary). re-run the candidates with only contact as a hit and margin depth as risk: take the one that
+    // stays clear of contact longest, then least deep in the margins
+    let softPick = null;
+    if (CFG.evadeSoft && !breakout && !bestSafe && !shield) contactOnly(() => {
+      let best = -Infinity;
+      for (const cand of cands) {
+        if (performance.now() - now > CFG.thinkBudgetMs) break;
+        const sim = simulate(me, world, cand, speed, omega, state.overlay);
+        const v = Math.min(sim.tHit, curHorizon) * 100 - sim.risk * 50 + CFG.tieKeepW * tieOf(cand.target, cand.spin, sim.tHit);
+        if (v > best) { best = v; softPick = { cand, dir: cand.spin ? angNorm(me.ang + cand.spin * 1.2) : cand.target, sim, safe: false, score: v - 1000 }; }
+      }
+    });
+    let choice = shield || breakout || bestStrict || bestSafe || softPick || bestAny;
     if (choice.then && state.overlay) {
       const pre = simulate(me, world, choice.cand, speed, omega, true, null, Math.round(CFG.switchTime / CFG.simDt));
       choice.sim = Object.assign({}, choice.sim, { path: simulate(me, world, choice.then, speed, omega, true, pre).path });
@@ -896,6 +1140,7 @@
       else if (goal && goal.sum > 30 && near(choice.dir, goal.b, 0.35)) mode = 'feast';
       else mode = 'feed';
     }
+    if (shield) mode = 'shield';
 
     const simBoost = (r) => {
       if (!r.then) return simulate(me, world, r.cand, boostSpeed, omega, false);
@@ -905,7 +1150,7 @@
 
     // ---- boost logic: escape, attack, and food racing ----
     let boost = false;
-    if (canBoost) {
+    if (canBoost && !shield) {
       if (breakout) boost = breakout.boosted;
       else if (!bestSafe) {
         let bestB = null;
@@ -914,6 +1159,12 @@
           const sb = simBoost(r);
           const val = sb.tHit - sb.risk * 0.2;
           if (sb.tHit > r.sim.tHit + 0.05 && (!bestB || val > bestB.val)) bestB = { r, sb, val };
+        }
+        if (!bestB && pacer && !choice.cand.spin) {
+          // judged like the plan was: contact only when it is evadeSoft's pick
+          let sb = null;
+          if (choice === softPick) contactOnly(() => { sb = simBoost(choice); }); else sb = simBoost(choice);
+          if (sb.tHit >= choice.sim.tHit - 0.05) bestB = { r: choice, sb };
         }
         if (bestB) { choice = bestB.r; boost = true; mode = 'escape'; }
       } else {
@@ -927,6 +1178,7 @@
 
         if ((mode === 'cutoff' || mode === 'counter') && attack.boost && aligned(attack.b)) boost = true;
         else if (mode === 'feast' && foodWorthBoost && near(me.ang, goal.b, jackpot ? 0.9 : 0.6)) boost = true;
+        else if (pacer && CFG.pacerBoost > 1 && !choice.cand.spin) boost = true;   // vetoed below if boosting makes the plan riskier
         else if ((choice.sim.soft || choice.sim.minGap < 40) && !choice.cand.spin) {
           // in reach of an enemy's possible moves: boost if that gets us clear
           const sb = simBoost(choice);
@@ -942,7 +1194,7 @@
       }
     }
 
-    if (mode === 'evade' || mode === 'escape' || mode === 'breakout' || (mode === 'dodge' && choice.sim.risk > 0.05)) state.lastDangerT = now;
+    if (mode === 'evade' || mode === 'escape' || mode === 'breakout' || mode === 'shield' || (mode === 'dodge' && choice.sim.risk > 0.05)) state.lastDangerT = now;
     let nearest = Infinity;
     for (const h of world.heads) if (h.dist < nearest) nearest = h.dist;
     state.snap = { t: now, len: scoreOf(me), mode, boost, crowd, threat, trap: +trap.coverage.toFixed(2), wrap: +trap.wrapFrac.toFixed(2),
@@ -1025,8 +1277,16 @@
   window.addEventListener('mouseup', blockMouseDown, true);
 
   function tryRespawn() {
-    if (!state.respawn || window.playing || window.connecting || window.want_play) return;
+    if (!state.respawn || window.playing || window.connecting) return;
     const now = performance.now();
+    if (window.want_play) {
+      // live: the client wedged with want_play set and never connected. only a reload gets out of that
+      // (a userscript manager runs this script again on load)
+      if (!state.wantT) state.wantT = now;
+      else if (now - state.wantT > CFG.stuckReloadMs) { state.wantT = now; location.reload(); }
+      return;
+    }
+    state.wantT = 0;
     if (now - state.diedAt < 2500 || now - state.lastRespawnTry < 3000) return;
     state.lastRespawnTry = now;
     try {
@@ -1179,10 +1439,25 @@
     tick(true);
   }
   let ticker = null;
+  const noop = () => {};
   try {
     const url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},16)'], { type: 'text/javascript' }));
     ticker = new Worker(url);
-    ticker.onmessage = () => { if (alive && performance.now() - lastRafT > 30) tick(false); };
+    ticker.onmessage = () => {
+      if (!alive || performance.now() - lastRafT <= 30) return;
+      // no animation frames: the game moves snakes in its rAF step (oef), so run it ourselves.
+      // hiddenLite: without its redraw (~2 ms a call, most of oef; nobody sees it) and without letting it queue
+      // another animation frame (no_raf): a hidden page never runs those, so ours piled up at 63 a second (531k by
+      // morning) to all fire in one frame when the page shows again. the game's own frame queued before it hid
+      // is still pending and restarts its loop then
+      if (CFG.driveHidden && typeof window.oef === 'function') {
+        const lite = CFG.hiddenLite, rd = window.redraw, nr = window.no_raf;
+        if (lite) { window.redraw = noop; window.no_raf = true; }
+        try { window.oef(); } catch (e) {}
+        if (lite) { window.redraw = rd; window.no_raf = nr; }
+      }
+      tick(false);
+    };
   } catch (e) { ticker = null; }
 
   function tick(fromRaf) {
@@ -1227,7 +1502,7 @@
           state.snaps = [];
           state.wasPlaying = false; state.deaths++; state.diedAt = now;
           state.boosting = false; state.lastTarget = null; state.encircle = null; state.lastGoal = null;
-          state.debug = null; state.trap = null; state.coilSide = 0; state.flee = null; state.breakDir = null;
+          state.debug = null; state.trap = null; state.coilSide = 0; state.shieldSide = 0; state.flee = null; state.breakDir = null;
         }
         if (state.enabled) tryRespawn();
       }

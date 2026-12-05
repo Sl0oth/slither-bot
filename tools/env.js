@@ -20,7 +20,8 @@ Object.assign(global, {
   cancelAnimationFrame() {},
   addEventListener() {}, removeEventListener() {},
   innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1,
-  Worker: function () { throw new Error('no worker'); },
+  // the bot's hidden-page ticker: kept so a scenario can fire it by hand (onmessage), never fires on its own
+  Worker: class { constructor() { (global.__workers = global.__workers || []).push(this); } terminate() {} postMessage() {} },
 });
 
 function snake(id, x, y, ang, len, extra = {}) {
@@ -44,9 +45,24 @@ setWorld(me0, [], []);
 eval(src);
 const bot = global.__slitherBot;
 bot.state.overlay = false;
+// ARM=B: every tool (harness, replays) runs with that arm's CFG overrides (tools/arms.json, the same arms the live A/B uses)
+if (process.env.ARM) Object.assign(bot.CFG, require('./arms.json')[process.env.ARM]);
+// CFG='{"tailGone":true}': ad-hoc overrides on top, for trying a knob before it goes into an arm
+if (process.env.CFG) Object.assign(bot.CFG, JSON.parse(process.env.CFG));
+// LAT=0.14: pin the latency estimate (replays otherwise adapt it from the recorded wang, starting at CFG.latency)
+if (process.env.LAT) { const L = +process.env.LAT; Object.defineProperty(bot.state, 'lat', { get: () => L, set() {} }); }
 
 let fake = 0;
 const perfNow = performance.now.bind(performance);
 performance.now = () => perfNow() + fake;
 function step() { fake += 20; rafCb(); }
-module.exports = { snake, setWorld, bot, step, G, perfNow };
+// skip(ms): time passes with no animation frame (a hidden page); the clock stays monotonic for later scenarios
+const skip = (ms) => { fake += ms; };
+// every scenario starts from the same bot state: no leftover trap/flee/hunt, frame parity (trapCheck runs every
+// other frame), boost, latency estimate or edge-shrink rate from the scenario before. lat: the live estimate
+// (state.lat on the page, 2026-12-04); scenarios used to inherit ~0.05 from whatever ran before them
+const LIVE_LAT = 0.14;
+const fresh = () => { global.__boost = 0; Object.assign(bot.state, { lastTarget: null, trap: null, trapFrame: 0, flee: null,
+  encircle: null, encircleSkip: null, lastGoal: null, lastDangerT: 0, coilSide: 0, shieldSide: 0, breakDir: null, mode: 'idle',
+  boosting: false, lat: LIVE_LAT, cmdAng: null, cmdPending: false, edgeRate: 0, edgePrev: 0, edgeT: 0 }); };
+module.exports = { snake, setWorld, bot, step, skip, G, perfNow, fresh, LIVE_LAT };
