@@ -740,6 +740,26 @@ scenario('challenge: at 19 still take an open cutoff with a slower tail estimate
   delete global.fmlts;
 }
 
+{
+  fresh();
+  let reloads = 0;
+  const saved = new Map();
+  global.location = { reload() { reloads++; } };
+  global.sessionStorage = { getItem: k => saved.get(k) || null, setItem: (k, v) => saved.set(k, v) };
+  global.playing = false;
+  global.connecting = true;
+  step(); skip(45000); step();
+  const slowJoin = reloads === 0;
+  setWorld(snake(1, G, G, 0, 50), [], []);
+  skip(20000); step();
+  global.playing = false;
+  step(); skip(20000); step();
+  const newAttempt = reloads === 0;
+  skip(45000); step(); skip(66000); step();
+  results.push({ name: 'respawn: recover a stuck connection without interrupting play or looping',
+    ok: slowJoin && newAttempt && reloads === 1 });
+  delete global.location; delete global.sessionStorage; delete global.connecting;
+}
 console.table(results);
 const fails = results.filter((r) => !r.ok).length;
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');

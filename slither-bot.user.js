@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.7
+// @version      5.8.8
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1897,13 +1897,23 @@
   window.addEventListener('mouseup', blockMouseDown, true);
 
   function tryRespawn() {
-    if (!state.respawn || window.playing || window.connecting) return;
+    if (!state.respawn || window.playing) { state.wantT = 0; return; }
     const now = performance.now();
-    if (window.want_play) {
-      // live: the client wedged with want_play set and never connected. only a reload gets out of that
-      // (a userscript manager runs this script again on load)
+    if (window.want_play || window.connecting) {
+      // The play button can also get stuck after the connection starts.
+      // Allow a slow join to finish and never reload a live snake.
+      const timeout = window.connecting ? 2 * CFG.stuckReloadMs : CFG.stuckReloadMs;
       if (!state.wantT) state.wantT = now;
-      else if (now - state.wantT > CFG.stuckReloadMs) { state.wantT = now; location.reload(); }
+      else if (now - state.wantT > timeout) {
+        state.wantT = now;
+        const key = 'slitherBot.lastReconnect';
+        try {
+          const last = Number(sessionStorage.getItem(key));
+          if (Date.now() - last < 300000) return;
+          sessionStorage.setItem(key, String(Date.now()));
+        } catch (e) {}
+        location.reload();
+      }
       return;
     }
     state.wantT = 0;
@@ -2029,7 +2039,7 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.8.7 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.8 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
@@ -2066,7 +2076,7 @@
       state.shieldSide = 0;
     }
     else if (k === 'b') state.boost = !state.boost;
-    else if (k === 'r') state.respawn = !state.respawn;
+    else if (k === 'r') { state.respawn = !state.respawn; state.wantT = 0; }
     else return false;
     drawHud();
     return true;
@@ -2124,6 +2134,7 @@
           state.wasPlaying = false; state.snaps = []; state.crossing = null; state.flee = null;
         }
         if (!state.wasPlaying) { state.spawnT = now; state.lastKills = 0; state.actions = null; }
+        state.wantT = 0;
         state.player = me;
         // self-heal: a send timestamp from the future would block the game's steering sends
         if (window.timeObj && window.last_e_mtm > window.timeObj.now() + 1000) window.last_e_mtm = 0;
@@ -2187,5 +2198,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.7 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.8 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
