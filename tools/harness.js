@@ -549,7 +549,12 @@ scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunt
   d => d.attack?.id === 2 && !bot.state.boosting && d.choice.safe);
 scenario('hunter: leave a losing race for a reachable flank', () => hunterScene(30, [
   pullingAway(), snake(3, G + 600, G - 650, Math.PI / 2, 40),
-]), d => d.attack?.id === 3 && bot.state.boosting && d.choice.safe);
+]), d => d.attack?.id === 3 && bot.state.boosting && d.choice.safe && d.choice.sim.x !== undefined &&
+  angAbs(ang() - d.attack.b) > 0.05 && angAbs(ang() - d.attack.b) < 0.22);
+scenario('hunter: a collision on the final rounded step is unsafe', () => hunterScene(30, [
+  snake(2, G + 380, G + 300, Math.PI / 2, 65),
+]), d => d.results.some(r => r.sim.x === undefined && r.sim.tHit >= 1.875) &&
+  d.results.every(r => !r.safe || r.sim.x !== undefined));
 scenario('hunter: refuel when short', () => hunterScene(4),
   d => d.goal && bot.state.mode === 'refuel' && ang() < -1 && !bot.state.boosting);
 scenario('hunter: refuel from sparse pellets', () => ({

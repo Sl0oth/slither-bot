@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.10.0
+// @version      5.10.2
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -943,8 +943,12 @@
     return best;
   }
 
+  // A collision on the last rounded step can have tHit >= curHorizon.
+  // Only a completed path has an endpoint to steer toward.
+  const finished = sim => sim.x !== undefined && sim.tHit === curHorizon;
+
   function safeCrossing(sim) {
-    return sim.x !== undefined && !sim.soft && sim.minGap > 3 && sim.risk <= 0.15;
+    return finished(sim) && !sim.soft && sim.minGap > 3 && sim.risk <= 0.15;
   }
 
   // Compare our actual turning path with the target's moving head. A point
@@ -1576,7 +1580,7 @@
 
     // noHold: a plan that only starts spinning after its first leg (we only ever run the first leg)
     function evaluate(sim, dir, spin, noHold) {
-      const safe = sim.tHit >= curHorizon;
+      const safe = finished(sim);
       // tieKeepW: when every plan hits, ties (all at 0.25 s, same gap) went to the first candidate, aimed straight behind
       // us. Re-aimed each tick, the game turned a random side every frame and we went straight into the hit:
       // in the last 15 frames of 36 death boxes 30% of commands were within 0.14 rad of straight behind (2% earlier)
@@ -1752,7 +1756,7 @@
     if ((trapped || earlyExit) && !closed && !shield) {
       const N = trap.hit.length;
       const progress = (sim) => {
-        if (sim.tHit < curHorizon) return 0;
+        if (!finished(sim)) return 0;
         const dx = sim.x - me.xx, dy = sim.y - me.yy;
         const ray = rayAt(trap, Math.atan2(dy, dx));
         if (ray < CFG.trapNear) return 0;
@@ -1924,14 +1928,32 @@
         else if ((choice.sim.soft || choice.sim.minGap < 40) && !choice.cand.spin) {
           // in reach of an enemy's possible moves: boost if that gets us clear
           const sb = simBoost(choice);
-          if (sb.tHit >= curHorizon && ((!sb.soft && choice.sim.soft) || sb.risk < choice.sim.risk * 0.7 || sb.minGap > choice.sim.minGap + 15)) {
+          if (finished(sb) && ((!sb.soft && choice.sim.soft) || sb.risk < choice.sim.risk * 0.7 || sb.minGap > choice.sim.minGap + 15)) {
             boost = true; if (mode !== 'counter') mode = 'dodge';
           }
         }
         if (boost && mode !== 'dodge') {
           // never let boosting turn a safe plan into a riskier one
           const sb = simBoost(choice);
-          if (sb.tHit < curHorizon || (sb.soft && !choice.sim.soft) || sb.risk > choice.sim.risk + 0.05) boost = false;
+          if (!finished(sb) || (sb.soft && !choice.sim.soft) || sb.risk > choice.sim.risk + 0.05) {
+            boost = false;
+            // A direct sprint can meet the far side of a steering arc.
+            // Check a shallow offset on either side before giving it up.
+            if (hunter && mode === 'pursue' && !busyApproach && !choice.then && !choice.cand.spin &&
+                !choice.sim.soft && sb.tHit > 1 && !window.lagging) {
+              const ramp = throttle(me, boostSpeed, true);
+              for (const offset of [-0.075, 0.075, -0.15, 0.15]) {
+                const dir = angNorm(choice.dir + offset);
+                if (!near(dir, attack.b, 0.22) || !aligned(dir)) continue;
+                const cand = { target: dir, duelId: attack.id, ramp };
+                const sim = simulate(me, world, cand, boostSpeed, omega, state.overlay);
+                if (!safeCrossing(sim) || sim.risk > choice.sim.risk + 0.05) continue;
+                boost = true;
+                choice = { cand, dir, sim, safe: true };
+                break;
+              }
+            }
+          }
         }
       }
     }
@@ -1973,7 +1995,7 @@
     while (state.snaps.length && now - state.snaps[0].t > 5000) state.snaps.shift();
     state.debug = { world, results, choice, attack, goal, trap: trapped ? trap : null };
     state.mode = mode;
-    state.tier = !choice.sim || choice.sim.tHit < curHorizon ? 'NONE' : choice.sim.soft ? 'basic' : 'strict';
+    state.tier = !choice.sim || !finished(choice.sim) ? 'NONE' : choice.sim.soft ? 'basic' : 'strict';
     state.snap.tier = state.tier;
     const steerAng = choice.cand.spin ? angNorm(me.ang + choice.cand.spin * 2.6) : choice.cand.target;
     return { target: steerAng, keepTarget: choice.cand.spin ? null : choice.cand.target, boost };
@@ -2194,7 +2216,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.10.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.10.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2355,5 +2377,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.10.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.10.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
