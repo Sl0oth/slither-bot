@@ -490,6 +490,22 @@ withCfg({ ...armB, coilSmall: 0, softBoostHead: true }, () => sequence('softBoos
   (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && dirs.every((a) => angAbs(a - 0.33) > 0.8)));
 
 bot.CFG.hunter = hunterDefault;
+{
+  const overlay = bot.state.overlay;
+  const { me, enemies, foods } = wideGap();
+  me.ang = me.wang = 0;
+  fresh();
+  setWorld(me, enemies, foods);
+  bot.state.overlay = true;
+  step();
+  const { choice } = bot.state.debug;
+  const [x, y] = choice.sim.path[6];
+  const distance = Math.hypot(x - G, y - G);
+  results.push({ name: 'hunter: accelerate through a gap from cruise speed',
+    ok: bot.state.mode === 'breakout' && bot.state.boosting && choice.safe &&
+      distance > 50 && distance < 75 && choice.sim.x > G + 650 });
+  bot.state.overlay = overlay;
+}
 sequence('hunter 7038: do not chase the inside of a forming ring', '7038_seq', 6, i => i >= 1,
   dirs => dirs.length === 5 && dirs.every(a => angAbs(a - 1.4) < 0.6));
 sequence('hunter 3777: take the opening despite a straight neck', '3777_seq', 4, () => true,

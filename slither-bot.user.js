@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.10.2
+// @version      5.10.3
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1766,7 +1766,13 @@
       // a narrow gap is closing: arriving sooner matters more than the length boosting costs
       const hurry = clamp(1 - trap.gapWidth / 1.6, 0, 1);
       let bestN = null, bestB = null;
+      // Test the path we can actually drive through the gap. A boost
+      // takes time to start and releasing it still carries us forward.
+      const cruise = Math.min(speed, (me.ssp || 5.39 + 0.4 * (me.sc || 1)) * CFG.unitsPerSp);
+      const coast = hunter && throttle(me, cruise, false);
+      const sprint = hunter && canBoost && throttle(me, boostSpeed, true);
       const tryOut = (cand, sp, boosted) => {
+        if (hunter) cand = { ...cand, ramp: boosted ? sprint : coast };
         const sim = simulate(me, world, cand, sp, omega, state.overlay);
         const p = progress(sim);
         if (p <= 0) return;
@@ -2216,7 +2222,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.10.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.10.3 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2377,5 +2383,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.10.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.10.3 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
