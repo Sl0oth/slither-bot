@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.1.1
+// @version      5.1.2
 // @description  Hunts for cutoffs, retreats from pursuit and collects safe kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -57,7 +57,9 @@
     hunter: true,
     crossingLead: 0.85,   // seconds ahead of the earliest intercept, leaving room for a lunge
     ramShieldRatio: 0.18, // turn away into a tight coil against tiny boosting attackers
-    boostReserve: 18,      // collect food below this length and save remaining boost for escape
+    boostReserve: 9,       // start hunting here, then spend some of the reserve before refueling
+    refuelAt: 6,
+    escapeReserve: 4,      // below the hunting threshold, keep boost available for escapes
     huntLen: 12,
     cutoffMaxTurn: 2.6,
     attackCooldown: 0.3,
@@ -868,7 +870,11 @@
   function decide(me) {
     const myLen = me.sct || me.pts.length;
     const hunter = CFG.hunter && state.attack;
-    const refuel = hunter && myLen < CFG.boostReserve && state.boost;
+    // Using the same threshold for both transitions aborted a chase as soon
+    // as the first segment burned off on the live server.
+    if (!hunter || myLen <= CFG.refuelAt) state.fueled = false;
+    else if (myLen >= CFG.boostReserve) state.fueled = true;
+    const refuel = hunter && !state.fueled && state.boost;
     const world = buildWorld(me, !hunter || refuel || state.killAt != null || !!state.drop);
     curHorizon = clamp(CFG.horizon + myLen / 400, CFG.horizon, CFG.maxHorizon);
     world.lagK = clamp(Math.round(state.lat * 0.5 / CFG.simDt), 0, 4);
@@ -889,7 +895,7 @@
     const boostSpeed = Math.max(speed, CFG.boostSp * CFG.unitsPerSp);
     const omega = turnRate(me) * CFG.turnSafety;
     const turnR = speed / Math.max(omega, 0.2);
-    const canBoost = state.boost && myLen > CFG.minBoostLen;
+    const canBoost = state.boost && myLen > (hunter ? CFG.escapeReserve : CFG.minBoostLen);
 
     if (hunter) trackKillDrop(me, world, now);
     const crossing = hunter && continueCut(me, world, boostSpeed, omega, canBoost && !refuel, now);
@@ -1673,7 +1679,7 @@
             state.deathLog.push({ lifeSec: Math.round(life), before, last });
             if (state.deathLog.length > 30) state.deathLog.shift();
           }
-          state.killAt = null; state.lostVictim = null; state.drop = null; state.crossing = null;
+          state.killAt = null; state.lostVictim = null; state.drop = null; state.crossing = null; state.fueled = false;
           state.snaps = [];
           state.wasPlaying = false; state.deaths++; state.diedAt = now;
           state.boosting = false; state.lastTarget = null; state.encircle = null; state.lastGoal = null;
