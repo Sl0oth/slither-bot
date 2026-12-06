@@ -524,6 +524,11 @@ scenario('hunter: keep tracking on stale updates without boosting blind', () => 
   snake(2, G + 820, G + 120, 0, 45),
 ]), d => d.attack.id === 2 && bot.state.mode === 'pursue' && d.choice.safe && !bot.state.boosting);
 delete global.lagging;
+for (const side of [-1, 1]) {
+  scenario('hunter: set up the more valuable of two open flanks, side ' + side, () => hunterScene(45, [
+    snake(2, G + 515, G - side * 200, 0, 6), snake(3, G + 690, G + side * 200, 0, 100),
+  ]), d => d.attack?.id === 3 && d.choice.safe && bot.state.mode === 'pursue' && ang() * side > 0);
+}
 const pullingAway = () => snake(2, G + 360, G + 40, 0, 7, { sp: 14 });
 scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunterScene(30, [pullingAway()]),
   d => d.attack?.id === 2 && !bot.state.boosting && d.choice.safe);
@@ -671,22 +676,25 @@ scenario('hunter: take a safe cutoff before an open pile', () => ({
   ...hunterScene(50, [snake(2, G + 380, G - 400, Math.PI / 2, 200)]), foods: pile(G, G + 300, 20, 13.6),
 }), d => !d.goal && d.choice.safe && bot.state.mode === 'cutoff');
 
-function dropTest(contested, credited) {
+function dropTest(contested, credited, jackpot = false) {
   const me = snake(1, G, G, 0, 45);
   const victim = snake(2, G - 80, G + 20, Math.PI, 35);
   setWorld(me, [victim], []);
   fresh(); step();
   const rival = snake(3, G + 310, G + 120, Math.PI / 2, 25);
-  setWorld(me, contested ? [rival] : [], [...pile(G + 230, G + 20, credited ? 2 : 15, 13.6), ...pile(G, G - 600, 50, 5)]);
+  const others = jackpot ? [snake(4, G + (contested ? 820 : 910), G + 240, 0, 20)] : contested ? [rival] : [];
+  setWorld(me, others, [...pile(G + 230, G + 20, credited ? 2 : 15, 13.6), ...pile(G, G - 600, 50, jackpot ? 15 : 5)]);
   step();
   if (credited) me.kill_count = 1;
   step();
   const d = bot.state.debug;
-  results.push({ name: 'hunter: ' + (contested ? 'abandon contested' : 'collect safe') + (credited ? ' credited drop' : ' third-party drop'),
+  results.push({ name: jackpot ? (contested ? 'hunter: skip our drop under a lunge' : 'hunter: another pile must not hide our own confirmed drop') : 'hunter: ' + (contested ? 'abandon contested' : 'collect safe') + (credited ? ' credited drop' : ' third-party drop'),
     ok: contested ? !d.goal : d.goal?.x > G + 160 && d.choice.safe && bot.state.mode === 'loot',
     mode: bot.state.mode });
 }
 dropTest(false, true);
+dropTest(false, true, true);
+dropTest(true, true, true);
 dropTest(true, true);
 dropTest(false, false);
 dropTest(true, false);

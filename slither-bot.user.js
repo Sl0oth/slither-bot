@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.1
+// @version      5.9.2
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -778,7 +778,7 @@
 
   // Food goal: cluster every visible food, rank piles by value per second of travel (distance + turning),
   // drop piles a rival reaches first even if we boost, flag piles we only win by boosting (race).
-  function findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, mode = 'feed') {
+  function findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, mode = 'feed', ownOnly = false) {
     const cautious = mode !== 'feed', loot = mode === 'loot';
     const C = 160;
     const cells = new Map();
@@ -810,6 +810,7 @@
       const x = c0.sx / c0.sum, y = c0.sy / c0.sum;
       // Start on any substantial pile, then finish its last few pellets.
       // Our own confirmed kill also qualifies when the victim was tiny.
+      if (ownOnly && !onDrop({ x, y })) continue;
       if (loot && c.count < CFG.dropCount && !onDrop({ x, y }) &&
           !(state.lastGoal?.killDrop && Math.hypot(x - state.lastGoal.x, y - state.lastGoal.y) < C)) continue;
       const d = Math.hypot(x - me.xx, y - me.yy);
@@ -1021,7 +1022,7 @@
 
   // Approach alongside the projected path. Aiming straight at the head leaves no
   // room to cross in front when the intercept window opens.
-  function flankTarget(me, world, trap) {
+  function flankTarget(me, world, trap, inDuel) {
     let best = null;
     for (const h of world.enemies) {
       const ux = Math.cos(h.wang), uy = Math.sin(h.wang);
@@ -1039,9 +1040,13 @@
       // a boosting head. Keep tracking it in case it turns across us.
       const openingSpeed = -leadOnRival * h.v / Math.max(h.dist, 1);
       const outOfReach = leadOnRival < -180 && openingSpeed > CFG.boostSp * CFG.unitsPerSp * 0.85;
+      // When setting up the next fight, spend up to one extra second
+      // closing on a larger drop. No size preference can delay a live
+      // cutoff, counter or shoulder pass already within striking range.
+      const value = Math.min(420, 4.2 * h.len);
       const cost = distance + 120 * Math.abs(angDiff(b, me.ang)) +
         (rayAt(trap, b) < Math.min(distance, 700) - 60 ? 600 : 0) +
-        (outOfReach ? 900 : 0.45 * openingSpeed) - Math.min(200, h.len * 1.6);
+        (outOfReach ? 900 : 0.45 * openingSpeed) - (!inDuel && h.dist < 950 && !outOfReach ? value : Math.min(200, h.len * 1.6));
       if (!best || cost < best.cost) best = {
         kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW,
         boost: !outOfReach && h.dist < 950 && (h.dist > 300 || leadOnRival < 100),
@@ -1314,10 +1319,10 @@
     const canForage = !cutPlan && !closeRival && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
     let goal = null;
     if (hunter && !sweeping && canForage && world.foods.length) {
-      goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot');
-      // Stay in pursuit. Drops in the chase lane are picked up on
-      // the way. A kill we just made can still merit turning back.
-      if (goal && nearbyTarget && (!refuel || canBoost) && !onDrop(goal)) goal = null;
+      // Rank only eligible piles. An unrelated jackpot across the map
+      // must not hide the smaller trail from the kill we just made.
+      const ownOnly = nearbyTarget && (!refuel || canBoost);
+      if (!ownOnly || state.drop) goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot', ownOnly);
       if (goal) goal.killDrop = true;
       else if (refuel && (!nearbyTarget || !canBoost)) {
         goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'refuel');
@@ -1345,7 +1350,7 @@
       } else if (!sweeping && !crowded && !goal && (calm || (!trapped && !pressed && !fleeE && threat <= 1 && nearbyTarget))) {
         if (closeRival) state.encircle = null;
         const enc = !closeRival && encircleTarget(me, world);
-        attack = enc ? { ...enc, kind: 'encircle', w: CFG.encircleW } : flankTarget(me, world, trap);
+        attack = enc ? { ...enc, kind: 'encircle', w: CFG.encircleW } : flankTarget(me, world, trap, closeRival);
       } else state.encircle = null;
     } else if (chaser) {
       state.encircle = null;
@@ -2065,7 +2070,7 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.9.1 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
@@ -2224,5 +2229,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.1 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
