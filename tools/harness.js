@@ -559,6 +559,17 @@ scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50,
 scenario('hunter: counter a tiny head-on rusher with a close pass', () => hunterScene(150, [
   snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
 ]), d => bot.state.mode === 'counter' && d.attack.lead < 0.25 && d.choice.safe && ang() > 0);
+for (const len of [7, 40, 130]) {
+  scenario('hunter: cut across a rusher with a second pursuer behind, length ' + len, () => hunterScene(len, [
+    snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
+    snake(3, G - 470, G + 70, 0, 40),
+  ]), d => bot.state.snap.threat === 2 && !bot.state.snap.flee && bot.state.mode === 'counter' &&
+    d.attack.id === 2 && d.attack.lead <= 0.32 && d.choice.safe && !d.choice.sim.soft);
+}
+scenario('hunter: reject a crossing when the second head blocks the exit', () => hunterScene(40, [
+  snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
+  snake(3, G + 390, G + 310, -2.5, 40),
+]), d => bot.state.snap.threat === 2 && !d.attack && d.choice.safe);
 const growthScenario = (name, build, check) => scenario(name, build, check, () => { bot.state.attack = false; });
 // Relative positions and speeds from live 1902, frame 193.
 for (const kills of [0, 20]) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.4
+// @version      5.8.5
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1196,9 +1196,17 @@
       (curving && bigWrap && trap.wrapFrac >= 0.33));
     // Try the challenger's lane first. If a cut isn't open, swing onto a
     // flank and try again next tick. Only disengage under immediate pressure.
-    if (pursuer) crossing = null;
+    // continueCut already rechecks all other heads with full margins.
+    // A second snake following from behind should not cancel that lane.
+    const twoThreatLane = hunter && threat === 2 && !crowded && !trapped && !pressed &&
+      !sweeping && trap.coverage < 0.625 && trap.openGap > CFG.trapArc;
+    if (pursuer && !twoThreatLane) crossing = null;
     const duel = hunter && !trapped && !pressed && threat <= 1 && !crowded && pursuer;
-    const counter = duel && hunterCut(me, world, speed, boostSpeed, omega, canBoost, duel);
+    // Two incoming heads used to cancel every attack, even when the
+    // second was well behind us. Allow a clean crossing on the faster
+    // threat while checking the other one's full turn and boost envelope.
+    const counter = (duel || (twoThreatLane && !crossing && pursuer)) &&
+      hunterCut(me, world, speed, boostSpeed, omega, canBoost, pursuer);
     const hook = duel && !counter && duel.dist > duel.r + bodyRadius(me) + duel.v * state.lat;
     // A large booster can gain the full radius of a coil before the
     // normal trap alarm. Match its sprint while the lane is still open.
@@ -1214,7 +1222,7 @@
     if (counter || hook || crossing) state.flee = null;
     if ((wrapped || pressed) && bigWrap) state.flee = { id: wrapE.id, until: now + (hunter ? 250 : CFG.fleeMs) };
     else if (charger) state.flee = { id: charger.id, until: now + 900, pursuit: true };
-    else if (pursuer && !counter && !hook) state.flee = { id: pursuer.id, until: now + 200, pursuit: true };
+    else if (pursuer && !counter && !hook && !crossing) state.flee = { id: pursuer.id, until: now + 200, pursuit: true };
     else if (!state.flee && !hunter) {
       // every recorded wrap began with a much bigger head coming our way while we fed: leave before it curls
       for (const h of world.heads) {
@@ -1279,8 +1287,8 @@
         Math.abs(angDiff(Math.atan2(h.y - me.yy, h.x - me.xx), me.ang)) > 1.3);
     const calm = !trapped && !pressed && !bigNear && !fleeE && threat <= 1 && now - state.lastDangerT > CFG.attackCooldown * 1000;
     let attack = null, cutPlan = null;
-    if (hunter && !trapped && !pressed && threat <= 1) {
-      cutPlan = counter || crossing || (!pursuer && hunterCut(me, world, speed, boostSpeed, omega, canBoost));
+    if (hunter && !trapped && !pressed && (threat <= 1 || twoThreatLane)) {
+      cutPlan = counter || crossing || (!pursuer && threat <= 1 && hunterCut(me, world, speed, boostSpeed, omega, canBoost));
     }
     const nearbyTarget = hunter && world.heads.some(h => h.dist < 950);
     const canForage = !cutPlan && !(closeRival && !refuel) && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
@@ -1995,7 +2003,7 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.8.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       `safety  ${playing ? state.tier : '-'}`,
       `score   ${s && playing ? scoreOf(s) : '-'}   kills ${s && playing ? s.kill_count || 0 : '-'}`,
@@ -2151,5 +2159,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
