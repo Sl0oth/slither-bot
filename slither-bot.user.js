@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.8
+// @version      5.8.9
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1293,15 +1293,17 @@
       cutPlan = counter || crossing || (!pursuer && threat <= 1 && hunterCut(me, world, speed, boostSpeed, omega, canBoost));
     }
     const nearbyTarget = hunter && world.heads.some(h => h.dist < 950);
-    const canForage = !cutPlan && !(closeRival && !refuel) && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
+    // A snake at our shoulder always gets priority. Even at four
+    // segments we can still spend a short burst on a crossing.
+    const canForage = !cutPlan && !closeRival && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
     let goal = null;
     if (hunter && !sweeping && canForage && world.foods.length) {
       goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot');
       // Stay in pursuit. Drops in the chase lane are picked up on
       // the way. A kill we just made can still merit turning back.
-      if (goal && nearbyTarget && !refuel && !onDrop(goal)) goal = null;
+      if (goal && nearbyTarget && (!refuel || canBoost) && !onDrop(goal)) goal = null;
       if (goal) goal.killDrop = true;
-      else if (refuel && (!nearbyTarget || myLen <= CFG.refuelAt)) {
+      else if (refuel && (!nearbyTarget || !canBoost)) {
         goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'refuel');
       }
     } else if (!hunter && !leavePile) goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed);
@@ -1376,10 +1378,10 @@
     // through the dropped mass. This cannot start a detour or move
     // the interception point of an actual cutoff.
     const chaseTrail = hunter && attack?.kind === 'pursue' && !cutPlan && !busyApproach &&
-      !threat && !window.lagging && world.foods.length >= CFG.dropCount;
+      !threat && !window.lagging && world.foods.length >= (refuel ? 1 : CFG.dropCount);
     if (chaseTrail) {
-      const near = world.foods.filter(f => f.rich && f.d < speed * curHorizon + 90);
-      if (near.length >= CFG.dropCount) buildFoodGrid(me, near, speed * curHorizon + 100);
+      const near = world.foods.filter(f => (refuel || f.rich) && f.d < speed * curHorizon + 90);
+      if (near.length && (refuel || near.length >= CFG.dropCount)) buildFoodGrid(me, near, speed * curHorizon + 100);
     }
     world.goalX = goal ? goal.x : 1e9; world.goalY = goal ? goal.y : 1e9;
     const goalReach = goal ? Math.min(goal.d, speed * curHorizon) : 1;
@@ -2039,7 +2041,7 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.8.8 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.9 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
@@ -2198,5 +2200,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.8 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.9 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

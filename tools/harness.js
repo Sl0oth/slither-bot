@@ -535,6 +535,12 @@ scenario('hunter: refuel when short', () => hunterScene(4),
 scenario('hunter: refuel from sparse pellets', () => ({
   ...hunterScene(4), foods: [{xx: G, yy: G + 340, sz: 3}],
 }), d => bot.state.mode === 'refuel' && d.choice.safe && ang() > 1);
+for (const [len, distance] of [[3, 340], [4, 340], [4, 750]]) {
+  scenario('hunter: stay on the flank with ' + len + ' segments at distance ' + distance, () => ({
+    ...hunterScene(len, [snake(2, G + distance, G + 100, 0, 7)]),
+    foods: pile(G - 320, G - 200, 25, 5),
+  }), d => !d.goal && d.attack?.id === 2 && d.choice.safe && bot.state.mode === 'pursue');
+}
 scenario('hunter: abandon fuel to turn on a chaser', () => hunterScene(4, [snake(2, G - 320, G + 70, -0.2, 9)]),
   d => !bot.state.snap.flee && !d.goal && d.attack?.kind === 'counter' && d.choice.safe && Math.cos(ang()) < 0);
 for (const len of [5, 60, 250]) {
