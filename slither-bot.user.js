@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.9
+// @version      5.9.0
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -934,7 +934,7 @@
           const cand = { target: b, duelId: h.id };
           const sim = simulate(me, world, cand, v, omega, false, null, null, cutTrace);
           if (!safeCrossing(sim)) continue;
-          if (state.trap.coverage >= 0.625 && me.sct >= CFG.coilLen) {
+          if (state.trap.coverage >= 0.625 && (me.sct >= CFG.coilLen || (boosted && world.traffic >= 3))) {
             const out = Math.atan2(sim.y - me.yy, sim.x - me.xx);
             const width = Math.atan2(2 * bodyRadius(me) + v / omega, CFG.trapNear);
             if ([out, out - width, out + width].some(a => rayAt(state.trap, a) < CFG.trapNear)) continue;
@@ -1163,6 +1163,7 @@
       if (h.dist < CFG.crowdRadius) crowd++;
       if (h.dist < 600 && Math.abs(angDiff(h.ang, Math.atan2(me.yy - h.y, me.xx - h.x))) < 0.9) threat++;
     }
+    world.traffic = crowd;
     const crowded = crowd > CFG.crowdLimit;
     if (++state.trapFrame % 2 === 0 || !state.trap || state.trap.wrapping) state.trap = trapCheck(me, world, state.trap ? state.trap.escape : null, canBoost ? boostSpeed : speed);
     const trap = state.trap;
@@ -1174,17 +1175,27 @@
     // A lone straight charger can sweep across most predicted rays. It
     // hasn't encircled us if the open-time rays still show a wide exit.
     const closeRival = hunter && world.heads.some(h => h.dist < 460);
+    // A curved body can be turning away from us. If its head and neck
+    // both put us outside the bend, meet the head on the open flank.
+    const outsideBend = hunter && curving && wrapE.dist < 750 && trap.openGap > Math.PI &&
+      trap.wrapFrac < 0.45 && [wrapE.ang, wrapE.wang].every(a =>
+        Math.sign(wrapE.bend) * ((me.yy - wrapE.y) * Math.cos(a) - (me.xx - wrapE.x) * Math.sin(a)) <
+          -bodyRadius(me) - wrapE.r);
     // A long rival sweeping sideways can already wall off most of the
     // circle while its neck is still straight. Don't chase it around the
     // inside of the arc. A genuine crossing still gets first choice early.
-    const sweeping = (hunter || CFG === growth) && bigWrap && wrapE.len >= 65 && trap.wrapFrac >= 0.35 &&
+    const sweeping = !outsideBend && (hunter || CFG === growth) && bigWrap && wrapE.len >= 65 && trap.wrapFrac >= 0.35 &&
       Math.abs(Math.sin(Math.atan2(me.yy - wrapE.y, me.xx - wrapE.x) - wrapE.wang)) > 0.78;
     const closingRing = sweeping && trap.wrapFrac >= 0.5;
     // At length 10,830 a straight-looking duel overrode 79% blocked
     // rays. Large snakes need an exit wide enough for the next turn.
     const boxed = hunter && myLen >= CFG.coilLen && trap.coverage >= 0.625 && !crossing;
-    const openDuel = hunter && !boxed && !closingRing && (pursuer || crossing || closeRival) &&
-      threat <= 1 && !crowded && !curving && trap.openGap > CFG.trapArc &&
+    // A long trail behind a charging head can look like a ring long
+    // before it closes. Fight across the open side while it stays wide.
+    const openCharge = pursuer && trap.openGap > Math.PI && trap.coverage < 0.625 &&
+      trap.wrapFrac < 0.42 && !sweeping && crowd <= 2;
+    const openDuel = hunter && !boxed && !closingRing && (pursuer || crossing || closeRival || outsideBend) &&
+      threat <= 1 && !crowded && (!curving || outsideBend || openCharge) && trap.openGap > CFG.trapArc &&
       world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) > CFG.trapNear;
     const wrapped = !openDuel && (closingRing || trap.wrapping ||
       (trap.wrapFrac >= 0.5 && !!wrapE && wrapE.len >= myLen * 0.5 && (curving || trap.wrapFrac >= 0.6)) ||
@@ -2041,7 +2052,7 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.8.9 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
@@ -2200,5 +2211,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.9 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

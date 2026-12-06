@@ -615,6 +615,25 @@ for (const side of [-1, 1]) {
     snake(2, G - 140, G + side * 105, 0, 25),
   ]), d => bot.state.mode === 'cutoff' && d.choice.safe && ang() * side > 1 && d.attack.lead < 0.23);
 }
+// Reduced arcs from runs 446 and 1147. Mirror the neck and the
+// approach together so a sign error in the bend test fails on one side.
+for (const side of [-1, 1]) {
+  const arc = pts => pts.map(([x, y]) => ({ xx: G + x, yy: G + side * y }));
+  scenario('hunter: face an incoming curved trail with an open counter, side ' + side, () => ({
+    me: snake(1, G, G, -0.016 * side, 28, { wang: 1.374 * side, sc: 1.245, sp: 5.83 }),
+    enemies: [snake(2, G - 502, G + side * 104, 0.128 * side, 61, {
+      wang: -0.123 * side, sp: 7.72, sc: 1.557, pts: arc([[-798,-917],[-938,-846],[-1039,-728],
+        [-1087,-574],[-1099,-409],[-1075,-257],[-968,-165],[-819,-99],[-673,-15],[-564,88]]),
+    })], foods: [],
+  }), d => !bot.state.snap.flee && d.choice.safe && bot.state.mode === 'counter' && ang() * side > 2);
+  scenario('hunter: pursue outside a bend instead of fleeing the arc, side ' + side, () => ({
+    me: snake(1, G, G, 2.179 * side, 64, { wang: 1.89 * side, sc: 1.585, sp: 6 }),
+    enemies: [snake(2, G + 312, G - side * 90, -1.914 * side, 173, {
+      sp: 14, sc: 2.613, pts: arc([[1289,-561],[1431,-518],[1580,-523],[1729,-556],[1799,-193],
+        [1655,-109],[1508,-27],[1353,43],[1187,83],[1023,102],[875,162],[735,245],[575,266],[430,198],[340,-11]]),
+    })], foods: [],
+  }), d => !bot.state.snap.flee && d.choice.safe && bot.state.mode === 'pursue' && ang() * side < -0.6);
+}
 scenario('hunter: turn back for a slow pursuer', () => hunterScene(150, [
   snake(2, G - 470, G + 70, 0, 7),
 ]), d => bot.state.mode === 'counter' && d.attack?.id === 2 && d.choice.safe && Math.cos(ang()) < 0);
