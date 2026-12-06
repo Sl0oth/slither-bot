@@ -641,7 +641,13 @@ growthScenario('growth: when two flankers close in only one needs to be boosting
 for (const side of [-1, 1]) {
   scenario('hunter: sprint inside before the turn, side ' + side, () => hunterScene(50, [
     snake(2, G - 45, G + side * 105, 0, 25),
-  ]), d => bot.state.boosting && d.choice.safe && ang() * side > 0.2 && d.attack.id === 2);
+  ]), d => bot.state.boosting && d.choice.safe && ang() * side > 0.2 && d.attack.id === 2 &&
+    d.attack.x > G + 155 && (d.attack.y - G) * side > 25);
+  scenario('hunter: hook across the same rival when already at speed, side ' + side, () => ({
+    me: snake(1, G, G, 0, 50, { sp: 13.5 }),
+    enemies: [snake(2, G - 45, G + side * 105, 0, 25)], foods: [],
+  }), d => bot.state.mode === 'cutoff' && d.choice.safe && ang() * side > 1 &&
+    d.attack.lead < 0.2 && d.attack.crossTime < 0.7);
   scenario('hunter: turn hard across a parallel rival, side ' + side, () => hunterScene(50, [
     snake(2, G - 140, G + side * 105, 0, 25),
   ]), d => bot.state.mode === 'cutoff' && d.choice.safe && ang() * side > 1 && d.attack.lead < 0.23);

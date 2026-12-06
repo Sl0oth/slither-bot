@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.9
+// @version      5.10.0
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -514,6 +514,9 @@
         arc(0, e.v, true) : null;
       e.left = e.dist < 1600 ? arc(1, e.v) : null;
       e.right = e.dist < 1600 ? arc(2, e.v) : null;
+      // For a shoulder pass, accelerate both heads. Assuming the
+      // other snake instantly sprints at us vetoes the inside lane.
+      e.dash = CFG.hunter && e.dist < 480 && !e.boosting ? arc(3, e.v, true) : null;
       e.lunge = e.dist < 900 ? arc(3, Math.max(e.v, CFG.boostSp * CFG.unitsPerSp)) : null;
       if (e.dist < CFG.trailRange) {
         const m = e.main, gs = world.gStep, gj = e.v * dt / gs;
@@ -661,7 +664,8 @@
           if (ax * ax + ay * ay < rs2) { risk += 0.6 * late * dt * 4; if (t <= softT) soft = true; }
         }
         if (h.lunge) {
-          const ax = x - h.lunge[ix], ay = y - h.lunge[iy];
+          const lunge = duel && cand.shoulder && h.dash ? h.dash : h.lunge;
+          const ax = x - lunge[ix], ay = y - lunge[iy];
           if (ax * ax + ay * ay < rs2) { risk += late * dt * 4; if (t <= softT) soft = true; }
         }
       }
@@ -1075,13 +1079,18 @@
     const dx = me.xx - h.x, dy = me.yy - h.y;
     const side = dy * ux - dx * uy, ahead = dx * ux + dy * uy;
     if (ahead > 120 || Math.abs(side) < 12) return null;
-    const run = clamp((100 - ahead) / Math.max(100, boostSpeed - h.v), 0.25, 0.65);
-    const steps = Math.round(run / CFG.simDt);
-    const then = { target: h.wang, duelId: h.id };
+    // Allow time to gain the lead. Starting a sprint from cruise takes
+    // several more ticks than holding one that is already at full speed.
+    const ramp = throttle(me, boostSpeed, true);
+    let steps = Math.ceil(0.25 / CFG.simDt);
+    while (steps * CFG.simDt < 0.8 &&
+        ahead + travel(ramp, steps * CFG.simDt) - h.v * steps * CFG.simDt < 100) steps++;
+    const run = steps * CFG.simDt;
+    const then = { target: h.wang, duelId: h.id, ramp, shoulder: true };
     for (const gap of [18, 32, 52, 78]) {
       const offset = Math.sign(side) * (bodyRadius(me) + h.r + gap);
-      const b = angNorm(h.wang + Math.atan2(offset - side, boostSpeed * run));
-      const cand = { target: b, duelId: h.id };
+      const b = angNorm(h.wang + Math.atan2(offset - side, travel(ramp, run)));
+      const cand = { target: b, duelId: h.id, ramp, shoulder: true };
       const pre = simulate(me, world, cand, boostSpeed, omega, state.overlay, null, steps);
       if (pre.tHit !== Infinity) continue;
       const sim = simulate(me, world, then, boostSpeed, omega, state.overlay, pre);
@@ -1865,6 +1874,10 @@
     if (shield) mode = 'shield';
 
     const simBoost = (r) => {
+      if (hunter && !r.then && !r.cand.spin && mode === 'pursue' && r.safe && !busyApproach) {
+        const ramp = throttle(me, boostSpeed, true);
+        return simulate(me, world, { ...r.cand, ramp }, boostSpeed, omega, false);
+      }
       if (!r.then) return simulate(me, world, r.cand, boostSpeed, omega, false);
       const pre = simulate(me, world, r.cand, boostSpeed, omega, false, null, Math.round(CFG.switchTime / CFG.simDt));
       return pre.tHit !== Infinity ? pre : simulate(me, world, r.then, boostSpeed, omega, false, pre);
@@ -2181,7 +2194,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.9.9 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.10.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2342,5 +2355,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.9 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.10.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
