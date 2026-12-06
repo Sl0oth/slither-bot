@@ -11,7 +11,9 @@ Hunter attacks snakes of any size. It runs close alongside the other head, then 
 
 When a snake charges, Hunter tries to turn into the attack and cut across its head. It accepts tighter passes against that opponent and keeps collision checks for bodies, bystanders and the arena edge. It can still evade a direct collision or break out of a closing ring. Once the ring opens, Hunter can reengage after a quarter of a second.
 
-A cutoff takes priority over food. With boost fuel, Hunter also prioritizes a close rival over an uncontested pile. It collects groups of at least three large pellets from any dead snake, plus small leftovers from its own kills. At 4 segments it can refuel on ordinary food up to 6.
+A cutoff or a rival at Hunter’s shoulder takes priority over food, even when fuel is low. With two incoming snakes, Hunter can cross the faster one if the second leaves a clear exit. When Slither reports lag, Hunter keeps tracking the target and holds off on starting a pursuit sprint.
+
+Hunter collects groups of at least three large pellets from a dead snake, plus small leftovers from its own kills. It can follow a curved trail or pick up mass along a chase. At four segments it can refuel on ordinary pellets up to six. It saves the last burst for a close cut or escape.
 
 ### Single-life challenge
 
@@ -131,9 +133,14 @@ keep the slither.io tab visible.
 
 ### Stats
 
-The panel shows total kills, deaths, average lifetime, think time per frame, and lag. For
-every death, the bot also records what was going on just before it, along with the moment
-the game reported it. To see that, type `__slitherBot.state.deathLog` in the browser console.
+The panel shows kills and peak length for the current life, recent results, and the best run.
+The **moves** row shows the share of steering decisions spent fighting, looting, refueling,
+and retreating. The rest include scouting, dodging, and breaking out of rings. Between lives
+it shows the previous run. The tab title shows the live score and action when the page is hidden.
+
+The **arena** row reports how often Slither flagged lag. The **think** row shows decision
+time and estimated steering delay. The last few seconds before each death are summarized
+in the panel and available in `__slitherBot.state.deathLog`.
 
 ## Tuning
 
