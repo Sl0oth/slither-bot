@@ -528,6 +528,12 @@ for (const side of [-1, 1]) {
   scenario('hunter: set up the more valuable of two open flanks, side ' + side, () => hunterScene(45, [
     snake(2, G + 515, G - side * 200, 0, 6), snake(3, G + 690, G + side * 200, 0, 100),
   ]), d => d.attack?.id === 3 && d.choice.safe && bot.state.mode === 'pursue' && ang() * side > 0);
+  for (const near of [true, false]) {
+    scenario('hunter: sprint for a giant unless already dueling, side ' + side + ', near ' + near, () => hunterScene(40, [
+      snake(2, G + (near ? 360 : 720), G - side * 190, 0, 5), snake(3, G + 1190, G + side * 365, 0, 155),
+    ]), d => d.attack?.id === (near ? 2 : 3) && d.choice.safe && bot.state.mode === 'pursue' &&
+      (near || bot.state.boosting) && ang() * side * (near ? -1 : 1) > 0);
+  }
   for (const ahead of [true, false]) {
     scenario('hunter: intercept a feeder only with a trail ahead, side ' + side + ', ahead ' + ahead, () => ({
       ...hunterScene(40, [snake(2, G + 620, G - side * 245, 0, 30), snake(3, G + 730, G + side * 245, 0, 30)]),

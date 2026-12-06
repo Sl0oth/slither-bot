@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.4
+// @version      5.9.5
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1038,6 +1038,8 @@
   // Approach alongside the projected path. Aiming straight at the head leaves no
   // room to cross in front when the intercept window opens.
   function flankTarget(me, world, trap, inDuel) {
+    const openField = !inDuel && trap.openGap > Math.PI && trap.coverage < 0.5 &&
+      !world.heads.some(h => h.dist < 650);
     let best = null;
     for (const h of world.enemies) {
       const ux = Math.cos(h.wang), uy = Math.sin(h.wang);
@@ -1055,19 +1057,21 @@
       // a boosting head. Keep tracking it in case it turns across us.
       const openingSpeed = -leadOnRival * h.v / Math.max(h.dist, 1);
       const outOfReach = leadOnRival < -180 && openingSpeed > CFG.boostSp * CFG.unitsPerSp * 0.85;
-      // When setting up the next fight, spend up to one extra second
-      // closing on a larger drop. No size preference can delay a live
-      // cutoff, counter or shoulder pass already within striking range.
-      const value = Math.min(420, 4.2 * h.len);
+      // On an open approach a large head can be worth two extra seconds
+      // of sprinting. Once a nearby fight starts, range wins again.
       const blocked = rayAt(trap, b) < Math.min(distance, 700) - 60;
+      const chase = openField && !blocked && !outOfReach && h.dist < 1650 && h.len >= 60 &&
+        Math.hypot(x - world.cx, y - world.cy) < world.edgeR - 950;
+      const value = chase ? Math.min(900, 7 * h.len) :
+        !inDuel && h.dist < 950 && !outOfReach ? Math.min(420, 4.2 * h.len) : Math.min(200, h.len * 1.6);
       const feeding = !inDuel && !blocked && !outOfReach && h.dist < 1450 &&
         world.foods.length >= CFG.dropCount && feedingLane(world, h, ux, uy);
       const cost = distance + 120 * Math.abs(angDiff(b, me.ang)) +
         (blocked ? 600 : 0) - (feeding ? 310 : 0) +
-        (outOfReach ? 900 : 0.45 * openingSpeed) - (!inDuel && h.dist < 950 && !outOfReach ? value : Math.min(200, h.len * 1.6));
+        (outOfReach ? 900 : 0.45 * openingSpeed) - value;
       if (!best || cost < best.cost) best = {
         kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW,
-        boost: !outOfReach && h.dist < 950 && (h.dist > 300 || leadOnRival < 100),
+        boost: chase || (!outOfReach && h.dist < 950 && (h.dist > 300 || leadOnRival < 100)),
       };
     }
     return best;
@@ -2097,12 +2101,13 @@
       const stats = actions?.total && CFG.hunter ?
         ' · fight ' + share(actions.fight) + ' · retreat ' + share(actions.retreat) +
         ' · lag ' + share(actions.lag) : '';
+      const prior = last ? ' · last ' + last.kills + '/' + last.peak + ' ' + last.mode : '';
       document.title = state.enabled && document.hidden ?
-        gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length + stats : gameTitle;
+        gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length + stats + prior : gameTitle;
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.9.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2262,5 +2267,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
