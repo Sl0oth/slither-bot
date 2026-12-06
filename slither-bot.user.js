@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.7
+// @version      5.9.8
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -56,6 +56,7 @@
     // Recorded Slither.io pellets cluster at sizes 3–9.4 and 13.6–17.
     dropSize: 12,
     dropCount: 3,
+    nearDropCount: 10,     // minimum for a nearby trail while a rival is still visible
     maxCutLead: 0.32,     // max seconds from crossing to predicted contact with our trail
     ramShieldRatio: 0.18, // turn away into a tight coil against tiny boosting attackers
     boostReserve: 6,       // stop gathering as soon as we can sustain a short sprint
@@ -832,7 +833,7 @@
 
   // Food goal: cluster every visible food, rank piles by value per second of travel (distance + turning),
   // drop piles a rival reaches first even if we boost, flag piles we only win by boosting (race).
-  function findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, mode = 'feed', ownOnly = false) {
+  function findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, mode = 'feed', limitDetours = false) {
     const cautious = mode !== 'feed', loot = mode === 'loot';
     const C = 160;
     const cells = new Map();
@@ -862,19 +863,21 @@
       // the nearest dense cell of a big pile wins, so it eats piles from the near edge in
       if (c0.sum < c.sum * 0.15) continue;
       const x = c0.sx / c0.sum, y = c0.sy / c0.sum;
-      // Start on any substantial pile, then finish its last few pellets.
-      // Our own confirmed kill also qualifies when the victim was tiny.
-      if (ownOnly && !onDrop({ x, y })) continue;
-      if (loot && c.count < CFG.dropCount && !onDrop({ x, y }) &&
-          !(state.lastGoal?.killDrop && Math.hypot(x - state.lastGoal.x, y - state.lastGoal.y) < C)) continue;
       const d = Math.hypot(x - me.xx, y - me.yy);
+      const b = Math.atan2(y - me.yy, x - me.xx);
+      // Between fights, take the near end of a large trail in front
+      // of us. Leave a distant pile alone unless we made the kill.
+      const own = loot && onDrop({ x, y });
+      if (limitDetours && !own && (c.count < CFG.nearDropCount || d > 360 || Math.cos(b - me.ang) < 0.25)) continue;
+      // Finish leftovers from our own kill or a trail already selected.
+      if (loot && c.count < CFG.dropCount && !own &&
+          !(state.lastGoal?.killDrop && Math.hypot(x - state.lastGoal.x, y - state.lastGoal.y) < C)) continue;
       if (d < (cautious ? bodyRadius(me) : minD)) continue;
       const foodEdge = world.edgeR - Math.hypot(x - world.cx, y - world.cy);
       if (foodEdge < 150 || foodEdge < foodBuffer) continue;
       if (d < turnR * 2.2 &&
           (Math.hypot(x - (me.xx + lx * turnR), y - (me.yy + ly * turnR)) < turnR * 0.9 ||
            Math.hypot(x - (me.xx - lx * turnR), y - (me.yy - ly * turnR)) < turnR * 0.9)) continue;
-      const b = Math.atan2(y - me.yy, x - me.xx);
       const turnT = Math.abs(angDiff(b, me.ang)) / omega;
       const tUs = d / speed + turnT + state.lat;
       const tBoost = d / boostSpeed + turnT + state.lat;
@@ -1417,8 +1420,8 @@
     if (hunter && !sweeping && canForage && world.foods.length) {
       // Rank only eligible piles. An unrelated jackpot across the map
       // must not hide the smaller trail from the kill we just made.
-      const ownOnly = nearbyTarget && (!refuel || canBoost);
-      if (!ownOnly || state.drop) goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot', ownOnly);
+      const limitDetours = nearbyTarget && (!refuel || canBoost);
+      if (!limitDetours || state.drop || world.foods.length >= CFG.nearDropCount) goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot', limitDetours);
       if (goal) goal.killDrop = true;
       else if (refuel && (!nearbyTarget || !canBoost)) {
         goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'refuel');
@@ -2177,7 +2180,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.9.7 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.8 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2338,5 +2341,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.7 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.8 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

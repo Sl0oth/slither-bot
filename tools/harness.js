@@ -733,6 +733,17 @@ scenario('hunter: skip isolated large pellets', () => ({
 scenario('hunter: take a safe cutoff before an open pile', () => ({
   ...hunterScene(50, [snake(2, G + 380, G - 400, Math.PI / 2, 200)]), foods: pile(G, G + 300, 20, 13.6),
 }), d => !d.goal && d.choice.safe && bot.state.mode === 'cutoff');
+for (const count of [9, 12]) {
+  scenario('hunter: take only a substantial trail in front between fights, count ' + count, () => ({
+    ...hunterScene(40, [snake(2, G + 820, G + 200, 0, 15)]),
+    foods: pile(G + 225, G - 70, count, 13.6),
+  }), d => d.choice.safe && (count < 10 ? !d.goal && d.attack?.id === 2 :
+    d.goal?.killDrop && bot.state.mode === 'loot' && !bot.state.boosting));
+}
+scenario('hunter: a close rival beats a substantial trail right ahead', () => ({
+  ...hunterScene(40, [snake(2, G + 350, G + 110, 0, 15)]),
+  foods: pile(G + 225, G - 70, 25, 13.6),
+}), d => !d.goal && d.choice.safe && d.attack?.id === 2);
 
 function dropTest(contested, credited, jackpot = false) {
   const me = snake(1, G, G, 0, 45);
