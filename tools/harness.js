@@ -512,6 +512,18 @@ for (const side of [-1, 1]) {
     foods: pile(G - 460, G - side * 220, 30, 15),
   }), d => !d.goal && d.attack?.id === 2 && d.choice.safe && bot.state.mode === 'pursue');
 }
+for (const side of [-1, 1]) {
+  scenario('hunter: take drops in the pursuit lane without leaving the chase, side ' + side, () => ({
+    ...hunterScene(40, [snake(2, G + 820, G + side * 120, 0, 45)]),
+    foods: Array.from({ length: 8 }, (_, i) => ({ xx: G + 225 + i * 12, yy: G + side * 60, sz: 14 })),
+  }), d => !d.goal && d.attack.id === 2 && d.choice.safe && bot.state.mode === 'pursue' &&
+    angAbs(ang() - d.attack.b) < 0.16 && d.choice.sim.food > 100);
+}
+global.lagging = true;
+scenario('hunter: keep tracking on stale updates without boosting blind', () => hunterScene(40, [
+  snake(2, G + 820, G + 120, 0, 45),
+]), d => d.attack.id === 2 && bot.state.mode === 'pursue' && d.choice.safe && !bot.state.boosting);
+delete global.lagging;
 const pullingAway = () => snake(2, G + 360, G + 40, 0, 7, { sp: 14 });
 scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunterScene(30, [pullingAway()]),
   d => d.attack?.id === 2 && !bot.state.boosting && d.choice.safe);

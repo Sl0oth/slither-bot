@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.6
+// @version      5.8.7
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1297,10 +1297,9 @@
     let goal = null;
     if (hunter && !sweeping && canForage && world.foods.length) {
       goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot');
-      // Never turn our back on a reachable flank for someone else's
-      // distant kill. A drop already in our path costs no detour.
-      if (goal && nearbyTarget && !refuel && !onDrop(goal) &&
-          (goal.d > 280 || Math.abs(angDiff(goal.b, me.ang)) > 0.65)) goal = null;
+      // Stay in pursuit. Drops in the chase lane are picked up on
+      // the way. A kill we just made can still merit turning back.
+      if (goal && nearbyTarget && !refuel && !onDrop(goal)) goal = null;
       if (goal) goal.killDrop = true;
       else if (refuel && (!nearbyTarget || myLen <= CFG.refuelAt)) {
         goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'refuel');
@@ -1352,6 +1351,10 @@
 
     // Work around the outside of traffic until a real crossing opens.
     // Boosting on approach spent the only safe turn between two tiny heads.
+    // Without fresh server positions a boost can carry us through a
+    // turn we haven't seen yet. Stay on the flank at cruise speed
+    // until the next update. A committed crossing has its own checks.
+    if (hunter && window.lagging && attack?.kind === 'pursue') attack.boost = false;
     const busyApproach = attack?.kind === 'pursue' &&
       (crowd >= 3 || (myLen >= CFG.coilLen && trap.coverage >= 0.5) || (trap.coverage >= 0.38 && (crowd >= 2 ||
         world.heads.some(h => h.id === attack.id && h.len < myLen * CFG.ramShieldRatio))));
@@ -1369,6 +1372,15 @@
       state.crossing = { cand: cutPlan.cand, attack: cutPlan.attack, boosted: cutPlan.boosted,
         course: h.wang, wasBoosting: h.boosting, side: Math.sign(side), until: now + 1000 * (cutPlan.attack.crossTime + 0.22) };
     } else if (!crossing || !cutPlan) state.crossing = null;
+    // When two pursuit lines are almost identical, take the one
+    // through the dropped mass. This cannot start a detour or move
+    // the interception point of an actual cutoff.
+    const chaseTrail = hunter && attack?.kind === 'pursue' && !cutPlan && !busyApproach &&
+      !threat && !window.lagging && world.foods.length >= CFG.dropCount;
+    if (chaseTrail) {
+      const near = world.foods.filter(f => f.rich && f.d < speed * curHorizon + 90);
+      if (near.length >= CFG.dropCount) buildFoodGrid(me, near, speed * curHorizon + 100);
+    }
     world.goalX = goal ? goal.x : 1e9; world.goalY = goal ? goal.y : 1e9;
     const goalReach = goal ? Math.min(goal.d, speed * curHorizon) : 1;
     const jackpot = !!goal && goal.sum >= CFG.jackpot;
@@ -1440,6 +1452,8 @@
       if (!safe) return { safe, score: -1000 + sim.tHit * 100 + sim.minGap * 0.01 - sim.risk * 10 + CFG.tieKeepW * tieOf(dir, spin, sim.tHit) };
       const keep = hunter && state.lastTarget === null && !spin ? Math.cos(angDiff(dir, me.ang)) : keepOf(dir, spin);
       const food = goal?.killDrop ? Math.min(125, sim.food * 0.65) :
+        chaseTrail && !spin && !sim.soft && sim.minGap > CFG.attackGap &&
+          Math.abs(angDiff(dir, attack.b)) < 0.16 ? Math.min(32, sim.food * 0.24) :
         hunter || leavePile ? 0 : (FG.m ? sim.food * CFG.pathFoodW : foodScore(me, world, dir, turnR) * CFG.foodLocalW) * foodMul;
       const open = clamp(sim.minGap / 250, 0, 1);
       let att = 0;
@@ -2015,7 +2029,7 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.8.6 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.7 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
@@ -2173,5 +2187,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.6 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.7 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
