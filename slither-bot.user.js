@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.1
+// @version      5.8.2
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -892,6 +892,9 @@
     for (const h of world.heads) {
       if (h.dist > 1000 || (challenger && h !== challenger)) continue;
       const contact = h.r + bodyRadius(me);
+      // Favor a larger kill only when two viable crossings are close.
+      // At most 40 ms of reaction time can separate the two on size alone.
+      const reward = Math.min(1, h.len / 150) * 0.12;
       const m = h.main;
       const minLead = Math.max(0.065, state.lat * 0.55);
       // Aim along the actual predicted arc, including when the other snake is
@@ -952,7 +955,7 @@
             const crossTime = (k - frac) * dt;
             const lead = arrival * dt + (along - contact) / h.v - crossTime;
             if (lead < minLead || lead > maxLead) continue;
-            const cost = lead * 3 + crossTime * 0.5 + sim.risk * 3 + turn * 0.035;
+            const cost = lead * 3 + crossTime * 0.5 + sim.risk * 3 + turn * 0.035 - reward;
             if (!best || cost < best.cost) best = {
               cost, boosted, cand, sim, dir: b, safe: true,
               attack: { kind: challenger ? 'counter' : 'cutoff', b, x, y, id: h.id, w: CFG.attackW, boost: boosted, lead, crossTime },
@@ -1031,7 +1034,7 @@
       const outOfReach = leadOnRival < -180 && openingSpeed > CFG.boostSp * CFG.unitsPerSp * 0.85;
       const cost = distance + 120 * Math.abs(angDiff(b, me.ang)) +
         (rayAt(trap, b) < Math.min(distance, 700) - 60 ? 600 : 0) +
-        (outOfReach ? 900 : 0.45 * openingSpeed) - Math.min(100, h.len);
+        (outOfReach ? 900 : 0.45 * openingSpeed) - Math.min(200, h.len * 1.6);
       if (!best || cost < best.cost) best = {
         kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW,
         boost: !outOfReach && h.dist < 950 && (h.dist > 300 || leadOnRival < 100),
@@ -1290,6 +1293,12 @@
       }
     } else if (!hunter && !leavePile) goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed);
     if (!hunter && !leavePile && CFG.pathFoodW > 0) buildFoodGrid(me, world.foods, curHorizon * CFG.boostSp * CFG.unitsPerSp + 100);
+    // Once a safe drop wins, follow its curve using only large pellets
+    // from that patch. Selecting a rival above disables this immediately.
+    if (goal?.killDrop) {
+      const trail = world.foods.filter(f => f.rich && Math.hypot(f.x - goal.x, f.y - goal.y) < 380);
+      buildFoodGrid(me, trail, curHorizon * boostSpeed + 100);
+    }
     if (hunter) {
       if (cutPlan) {
         attack = cutPlan.attack;
@@ -1416,7 +1425,8 @@
       // in the last 15 frames of 36 death boxes 30% of commands were within 0.14 rad of straight behind (2% earlier)
       if (!safe) return { safe, score: -1000 + sim.tHit * 100 + sim.minGap * 0.01 - sim.risk * 10 + CFG.tieKeepW * tieOf(dir, spin, sim.tHit) };
       const keep = hunter && state.lastTarget === null && !spin ? Math.cos(angDiff(dir, me.ang)) : keepOf(dir, spin);
-      const food = hunter || leavePile ? 0 : (FG.m ? sim.food * CFG.pathFoodW : foodScore(me, world, dir, turnR) * CFG.foodLocalW) * foodMul;
+      const food = goal?.killDrop ? Math.min(125, sim.food * 0.65) :
+        hunter || leavePile ? 0 : (FG.m ? sim.food * CFG.pathFoodW : foodScore(me, world, dir, turnR) * CFG.foodLocalW) * foodMul;
       const open = clamp(sim.minGap / 250, 0, 1);
       let att = 0;
       if (attack && sim.minGap > (hunter ? 3 : CFG.attackGap)) {
@@ -1969,7 +1979,7 @@
     const s = window.slither;
     const r = state.record, last = r.last;
     hudText.textContent = [
-      `SLITHER BOT 5.8.1 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
@@ -2125,5 +2135,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.1 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

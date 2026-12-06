@@ -593,6 +593,12 @@ scenario('hunter: approach from the side if a cutoff would be too early', () => 
 scenario('hunter: collect an existing pile without witnessing the kill', () => ({
   ...hunterScene(60), foods: pile(G + 510, G + 30, 8, 13.6),
 }), d => d.goal?.killDrop && d.choice.safe && bot.state.mode === 'loot');
+for (const side of [-1, 1]) {
+  scenario('hunter: follow the bend in a kill trail, side ' + side, () => ({
+    ...hunterScene(50), foods: Array.from({ length: 14 }, (_, i) =>
+      ({ xx: G + 50 + i * 23, yy: G + side * Math.sin(i * 0.23) * 120, sz: 14 })),
+  }), d => d.goal?.killDrop && d.choice.safe && d.choice.sim.food > 200 && ang() * side > 0.6);
+}
 scenario('hunter: skip isolated large pellets', () => ({
   ...hunterScene(60), foods: pile(G + 510, G + 30, 2, 13.6),
 }), d => !d.goal && bot.state.mode === 'scout');
