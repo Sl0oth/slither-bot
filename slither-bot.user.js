@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.5
+// @version      5.8.6
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -174,7 +174,7 @@
   if (previous?.state) {
     for (const key of ['enabled', 'overlay', 'attack', 'boost', 'respawn', 'wasPlaying',
       'best', 'lastScore', 'lastKills', 'killsTotal', 'deaths', 'lives', 'lifeSum',
-      'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled', 'record', 'lifePeak', 'lifeId', 'player', 'corner']) {
+      'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled', 'record', 'lifePeak', 'lifeId', 'player', 'corner', 'actions']) {
       if (key in previous.state) state[key] = previous.state[key];
     }
   }
@@ -222,6 +222,8 @@
       mode: s.mode, boost: s.boost, head: s.nearest, ratio: s.ratio, ring: s.trap, wrap: s.wrap,
     }));
     if (state.corner) r.last.corner = state.corner;
+    r.last.actions = state.actions;
+    state.actions = null;
     state.corner = null;
     r.history = [...(r.history || []), r.last].slice(-30);
     state.lifeId = 0; state.lifePeak = 0; state.player = null;
@@ -1785,6 +1787,14 @@
     for (const h of world.heads) if (h.dist < nearest) {
       nearest = h.dist; ratio = Math.round(100 * h.len / myLen) / 100;
     }
+    // Count the steering decision that won. A rejected attack or food
+    // candidate must not inflate the visible breakdown of this life.
+    const actions = state.actions ||= { total: 0, fight: 0, loot: 0, refuel: 0, retreat: 0, lag: 0 };
+    actions.total++;
+    if (mode === 'cutoff' || mode === 'pursue' || mode === 'counter' || mode === 'encircle') actions.fight++;
+    else if (mode === 'refuel' || mode === 'loot' || mode === 'retreat') actions[mode]++;
+    if (window.lagging) actions.lag++;
+    actions.radius = Math.round(world.edgeR);
     state.snap = { t: now, len: scoreOf(me), mode, boost, crowd, threat, trap: +trap.coverage.toFixed(2), wrap: +trap.wrapFrac.toFixed(2),
       bend: wrapE ? +wrapE.bend.toFixed(1) : 0, trapped, pressed, flee: !!fleeE,
       safe: !!bestSafe, deep: state.deep, nearest: Math.round(nearest), ratio,
@@ -1995,6 +2005,8 @@
     const s = window.slither;
     const r = state.record, last = r.last;
     const playing = state.wasPlaying;
+    const actions = playing ? state.actions : last?.actions;
+    const share = n => Math.round(100 * n / actions.total) + '%';
     const now = performance.now();
     if (now >= nextTitle) {
       nextTitle = now + 2000;
@@ -2003,9 +2015,11 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.8.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.6 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
-      `safety  ${playing ? state.tier : '-'}`,
+      ...(actions?.total && CFG.hunter ? [
+        `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
+      ] : []),
       `score   ${s && playing ? scoreOf(s) : '-'}   kills ${s && playing ? s.kill_count || 0 : '-'}`,
       `record  ${r.kills} kills in one life   best ${state.best}`,
       `run     ${r.lives + 1}   peak ${state.lifePeak}   ${state.wasPlaying ? Math.floor((performance.now() - state.spawnT) / 1000) : 0}s`,
@@ -2016,7 +2030,7 @@
       ...(last?.approach?.length ? [`before  ${last.approach.map(s => s.mode + (s.boost ? '+' : '') + ' ×' + s.ratio + ' /' + s.ring).join(' → ')}`] : []),
       ...(last?.corner ? [`entry   ${last.corner}`] : []),
       ...(r.history?.length ? [`recent  ${r.history.slice(-4).map(s => s.kills + ' kills/' + s.peak).join('  ')}`] : []),
-      `deaths  ${state.deaths}   avg life ${state.lives ? Math.round(state.lifeSum / state.lives) + 's' : '-'}`,
+      ...(actions?.total ? [`arena   radius ${actions.radius}   lagging ${share(actions.lag)}`] : []),
       `think   ${state.decideMs.toFixed(1)}ms  lag ${Math.round(state.lat * 1000)}ms  fps ${state.fps}`,
       ...(state.liveBuild ? [`build   ${state.liveBuild.slice(0, 8)}   swaps ${state.swaps}`] : []),
     ].join('\n');
@@ -2095,7 +2109,7 @@
           finishRecord(now);
           state.wasPlaying = false; state.snaps = []; state.crossing = null; state.flee = null;
         }
-        if (!state.wasPlaying) { state.spawnT = now; state.lastKills = 0; }
+        if (!state.wasPlaying) { state.spawnT = now; state.lastKills = 0; state.actions = null; }
         state.player = me;
         // self-heal: a send timestamp from the future would block the game's steering sends
         if (window.timeObj && window.last_e_mtm > window.timeObj.now() + 1000) window.last_e_mtm = 0;
@@ -2159,5 +2173,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.6 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

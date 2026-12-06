@@ -711,6 +711,9 @@ scenario('challenge: at 19 still take an open cutoff with a slower tail estimate
   step();
   results.push({ name: 'challenge: saved record cannot override a live attack',
     ok: st.mode === 'cutoff' && st.boosting && !st.debug.goal });
+  results.push({ name: 'hunter: count actual decisions for this life only',
+    ok: st.actions.total === 2 && st.actions.fight === 1 && st.actions.loot === 0 &&
+      st.record.last.actions.total === 2 && st.record.last.actions.fight === 0 });
   // The game uses lookup tables for the displayed length.
   global.fpsls = { 50: 1334.7 };
   global.fmlts = { 50: 1 };
