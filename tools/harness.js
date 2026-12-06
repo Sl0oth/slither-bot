@@ -170,7 +170,7 @@ scenario('trap: distant crowd is not a trap', () => {
 
 // 17. the live death: a 2x snake already 60% around us, ring ~650, opening still wide (behind us).
 // must stop feeding, head for the opening and boost while the gap is wide
-scenario('trap: big snake wrapping, wide gap -> boost out early', () => {
+function wideGap() {
   const me = snake(1, G, G, Math.PI, 120);
   const pts = [];
   for (let a = -2.0; a <= 2.0; a += 0.04) pts.push({ xx: G + Math.cos(a + Math.PI) * 650, yy: G + Math.sin(a + Math.PI) * 650 });
@@ -178,7 +178,9 @@ scenario('trap: big snake wrapping, wide gap -> boost out early', () => {
   const e = snake(2, h.xx, h.yy, 2.0 + Math.PI + Math.PI / 2, 10);
   e.pts = pts; e.sct = 250; e.sc = 2.2;
   return { me, enemies: [e], foods: pile(G - 300, G, 25) };
-}, (d) => bot.state.mode === 'breakout' && global.__boost === 1 && angAbs(d.choice.dir) < 1.2);
+}
+scenario('trap: big snake wrapping, wide gap -> boost out early', wideGap,
+  (d) => bot.state.mode === 'breakout' && global.__boost === 1 && angAbs(d.choice.dir) < 1.2);
 
 // 18. live false alarm: a big snake's long straight body passes 300 away (head off-screen): a wall, not a wrap
 scenario('trap: big straight body passing is not pressed', () => {
@@ -545,14 +547,23 @@ scenario('hunter: counter a tiny head-on rusher with a close pass', () => hunter
   snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
 ]), d => bot.state.mode === 'counter' && d.attack.lead < 0.25 && d.choice.safe && ang() > 0);
 // Relative positions and speeds from live 1902, frame 193.
-scenario('hunter: two tiny boosters can turn into the exit of a cutoff', () => ({
-  me: snake(1, G, G, 1.438, 96, { wang: 1.424, sc: 1.887, sp: 8.22, scang: 0.762 }),
+for (const kills of [0, 20]) {
+  scenario((kills ? 'growth' : 'hunter') + ': shield against two tiny boosters', () => ({
+    me: snake(1, G, G, 1.438, 96, { wang: 1.424, sc: 1.887, sp: 8.22, scang: 0.762, kill_count: kills }),
+    enemies: [
+      snake(2, G + 175, G + 157, 3.559, 4, { sc: 1.019, sp: 11.33, scang: 0.995 }),
+      snake(3, G - 128, G - 77, 2.626, 4, { sc: 1.019, sp: 14, scang: 0.995 }),
+    ], foods: [],
+  }), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.sim.tHit >= 1 &&
+    d.choice.cand.spin === 1); // The other turn meets the incoming head.
+}
+scenario('growth: when two flankers close in only one needs to be boosting', () => ({
+  me: snake(1, G, G, 1.438, 96, { wang: 1.424, sc: 1.887, sp: 8.22, scang: 0.762, kill_count: 20 }),
   enemies: [
-    snake(2, G + 175, G + 157, 3.559, 4, { sc: 1.019, sp: 11.33, scang: 0.995 }),
-    snake(3, G - 128, G - 77, 2.626, 4, { sc: 1.019, sp: 14, scang: 0.995 }),
+    snake(2, G + 175, G + 157, 3.559, 21, { sc: 1.18, sp: 11.33, scang: 0.995 }),
+    snake(3, G - 128, G - 77, 2.626, 21, { sc: 1.18, sp: 5.8, scang: 0.995 }),
   ], foods: [],
-}), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.sim.tHit >= 1 &&
-  d.choice.cand.spin === 1); // The other turn meets the incoming head.
+}), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.cand.spin === 1);
 for (const side of [-1, 1]) {
   scenario('hunter: sprint inside before the turn, side ' + side, () => hunterScene(50, [
     snake(2, G - 45, G + side * 105, 0, 25),
@@ -602,6 +613,20 @@ dropTest(false, false);
 dropTest(true, false);
 
 // Check the phase transition against individual lives, never the session sum.
+for (const count of [1, 3]) {
+  scenario('growth: approach a single head but steer around groups, heads ' + count, () => ({
+    me: snake(1, G, G, 0, 70, { kill_count: 20 }),
+    enemies: [-230, 0, 230].slice(0, count).map((dy, i) =>
+      snake(i + 2, G + 1250, G + dy, Math.PI / 2, 10)),
+    foods: Array.from({ length: 10 }, (_, i) => ({ xx: G + 410 + i, yy: G + 4, sz: 3 })),
+  }), d => d.choice.safe && (count === 1 ? angAbs(ang()) < 0.3 : ang() < -0.6));
+}
+scenario('growth: ignore a jackpot when a rival is closing the exit', () => {
+  const scene = wideGap();
+  scene.me.kill_count = 20;
+  scene.foods = pile(G - 300, G, 80, 16);
+  return scene;
+}, d => !d.goal && bot.state.mode === 'breakout' && angAbs(d.choice.dir) < 1.2);
 scenario('challenge: at 19 still take an open cutoff with a slower tail estimate', () => ({
   me: snake(1, G, G, 0, 50, { kill_count: 19 }),
   enemies: [snake(2, G + 380, G - 400, Math.PI / 2, 200)], foods: [],
