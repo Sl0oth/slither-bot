@@ -11,11 +11,13 @@ Hunter attacks snakes of any size. It runs close alongside the other head, then 
 
 When a snake charges, Hunter tries to turn into the attack and cut across its head. It accepts tighter passes against that opponent and keeps collision checks for bodies, bystanders and the arena edge. It can still evade a direct collision or break out of a closing ring. Once the ring opens, Hunter can reengage after a quarter of a second.
 
-A cutoff takes priority over food. Hunter collects uncontested groups of at least three large pellets from any dead snake, plus small leftovers from its own kills. At 4 segments it can refuel on ordinary food up to 6. Press **A** to switch off hunting and return to feeding.
+A cutoff takes priority over food. With boost fuel, Hunter also prioritizes a close rival over an uncontested pile. It collects groups of at least three large pellets from any dead snake, plus small leftovers from its own kills. At 4 segments it can refuel on ordinary food up to 6.
 
 ### Single-life challenge
 
-The HUD tracks the largest kill count reported by Slither.io in a single life. At 20 kills, Hunter switches to **Grow** immediately. Grow scores food along the entire projected path and keeps defensive counters enabled. It stays active across respawns and keeps tracking the highest length beyond 20,000. The record is saved in this browser on the game origin under `slitherBot.challenge.v1`.
+The HUD tracks the largest kill count reported by Slither.io in a single life. At 20 kills it records the run and length, then tracks the highest length reached from that point on, including beyond 20,000. Hunter keeps attacking through milestones and respawns. The record is saved in this browser on the game origin under `slitherBot.challenge.v1`.
+
+**Attack ON** runs Hunter. **Attack OFF** selects Grow, which scores food along the projected path and avoids closing rings. Press **A** to switch between them. Score records never switch modes.
 
 ## Live updates in Tampermonkey
 
@@ -46,7 +48,7 @@ Click the buttons in the top-left panel. Each one also has a keyboard key:
 | Button | Key | Action |
 | ------ | --- | ------ |
 | Bot | T | Turn the bot on or off (off means you steer with the mouse as normal) |
-| Attack | A | Turn attacks on or off (cut-offs and encircling) |
+| Attack | A | Switch between Hunter (on) and Grow (off) |
 | Boost | B | Turn boosting on or off |
 | Respawn | R | Turn auto-respawn on or off |
 | Overlay | O | Show or hide what the bot is thinking |

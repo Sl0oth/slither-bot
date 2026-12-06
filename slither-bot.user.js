@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.7.3
+// @version      5.8.0
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -137,8 +137,7 @@
                            // margin is risk. false = margin is a wall
   };
 
-  // Use the survival settings from recorded arm B while hunting. Switch to
-  // scoring the whole food path once the server credits 20 kills in one life.
+  // Attack controls the strategy. A saved milestone never changes it.
   const endurance = Object.assign(Object.create(settings), {
     tailGone: true, startSoft: true, evadeSoft: true, softBoostHead: true,
     edgeRayBuf: 700, tieKeepW: 2, wrapBoost: 1, pacerBoost: 1,
@@ -175,7 +174,7 @@
   if (previous?.state) {
     for (const key of ['enabled', 'overlay', 'attack', 'boost', 'respawn', 'wasPlaying',
       'best', 'lastScore', 'lastKills', 'killsTotal', 'deaths', 'lives', 'lifeSum',
-      'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled', 'record', 'lifePeak', 'lifeId', 'player']) {
+      'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled', 'record', 'lifePeak', 'lifeId', 'player', 'corner']) {
       if (key in previous.state) state[key] = previous.state[key];
     }
   }
@@ -219,9 +218,11 @@
     // The last frame often reads "evade" even if a bad approach sealed
     // the exit a second earlier. Keep just enough to diagnose the approach.
     const before = ms => state.snaps.find(s => last.t - s.t <= ms);
-    r.last.approach = [before(1200), before(400)].filter(Boolean).map(s => ({
+    r.last.approach = [before(4500), before(1200), before(400)].filter(Boolean).map(s => ({
       mode: s.mode, boost: s.boost, head: s.nearest, ratio: s.ratio, ring: s.trap, wrap: s.wrap,
     }));
+    if (state.corner) r.last.corner = state.corner;
+    state.corner = null;
     r.history = [...(r.history || []), r.last].slice(-30);
     state.lifeId = 0; state.lifePeak = 0; state.player = null;
     saveRecord();
@@ -781,6 +782,7 @@
     const lx = Math.cos(me.ang - Math.PI / 2), ly = Math.sin(me.ang - Math.PI / 2);
     // food this close is already being eaten (local scoring handles it); aiming at it makes the heading noise
     const minD = 2 * bodyRadius(me) + 80;
+    const foodBuffer = CFG === growth ? Math.min(900, world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy)) : 0;
     let best = null;
     for (const [key, c0] of cells) {
       const [kx, ky] = key.split(',').map(Number);
@@ -799,7 +801,8 @@
           !(state.lastGoal?.killDrop && Math.hypot(x - state.lastGoal.x, y - state.lastGoal.y) < C)) continue;
       const d = Math.hypot(x - me.xx, y - me.yy);
       if (d < (cautious ? bodyRadius(me) : minD)) continue;
-      if (Math.hypot(x - world.cx, y - world.cy) > world.edgeR - 150) continue;
+      const foodEdge = world.edgeR - Math.hypot(x - world.cx, y - world.cy);
+      if (foodEdge < 150 || foodEdge < foodBuffer) continue;
       if (d < turnR * 2.2 &&
           (Math.hypot(x - (me.xx + lx * turnR), y - (me.yy + ly * turnR)) < turnR * 0.9 ||
            Math.hypot(x - (me.xx - lx * turnR), y - (me.yy - ly * turnR)) < turnR * 0.9)) continue;
@@ -872,6 +875,7 @@
   // Compare our actual turning path with the target's moving head. A point
   // counts only if we cross its lane and our tail will still be there on impact.
   let cutTrace = new Float64Array(0);
+  const shieldTrace = new Float64Array(96);
   function hunterCut(me, world, speed, boostSpeed, omega, mayBoost, challenger) {
     let best = null;
     const cruise = (me.ssp || 5.39 + 0.4 * (me.sc || 1)) * CFG.unitsPerSp;
@@ -1072,23 +1076,30 @@
   }
 
   // Estimate crowding near the end of each route before nearby heads
-  // reach the emergency radius. A lone rival does not make a crowd.
+  // reach the emergency radius. A single long snake approaching a
+  // feeding route can close it off before our normal crowd check trips.
   function growthTraffic(me, world) {
     const nearby = [];
+    const wrapLen = Math.max(60, (me.sct || me.pts.length) * 0.7);
+    let hasWrapper = false;
     for (const h of world.heads) {
       if (h.dist > 1900) continue;
       const k = 2 * (world.lagK + Math.round(0.8 / CFG.simDt));
-      nearby.push({ x: h.main[k], y: h.main[k + 1] });
+      const approaching = (me.xx - h.x) * Math.cos(h.wang) + (me.yy - h.y) * Math.sin(h.wang);
+      const canWrap = h.len >= wrapLen && approaching > -h.dist * 0.35;
+      hasWrapper ||= canWrap;
+      nearby.push({ x: h.main[k], y: h.main[k + 1], canWrap });
     }
-    if (nearby.length < 2) return null;
+    if (nearby.length < 2 && !hasWrapper) return null;
     return (sim) => {
-      let pressure = 0, closest = 0;
+      let pressure = 0, closest = 0, wrap = 0;
       for (const h of nearby) {
         const x = sim.x - h.x, y = sim.y - h.y;
         const w = Math.max(0, 1 - (x * x + y * y) / 1210000);
         pressure += w; closest = Math.max(closest, w);
+        if (h.canWrap) wrap = Math.max(wrap, 1 - (x * x + y * y) / 2250000);
       }
-      return 95 * (pressure - closest);
+      return 95 * (pressure - closest) + 175 * wrap;
     };
   }
 
@@ -1096,8 +1107,8 @@
   function decide(me) {
     const myLen = me.sct || me.pts.length;
     CFG = settings;
-    if (settings.hunter && state.attack) {
-      CFG = state.record.twenty ? growth : state.lastKills >= 15 ? streak : endurance;
+    if (settings.hunter) {
+      CFG = !state.attack ? growth : state.lastKills >= 15 ? streak : endurance;
     }
     const hunter = CFG.hunter && state.attack;
     // Using the same threshold for both transitions aborted a chase as soon
@@ -1186,8 +1197,20 @@
     const duel = hunter && !trapped && !pressed && threat <= 1 && !crowded && pursuer;
     const counter = duel && hunterCut(me, world, speed, boostSpeed, omega, canBoost, duel);
     const hook = duel && !counter && duel.dist > duel.r + bodyRadius(me) + duel.v * state.lat;
+    // A large booster can gain the full radius of a coil before the
+    // normal trap alarm. Match its sprint while the lane is still open.
+    let charger = null;
+    if (CFG === growth && !trapped && !pressed) {
+      for (const h of world.heads) {
+        if (!h.boosting || h.len < Math.max(60, myLen * 0.7) || h.dist > 1500) continue;
+        const toward = Math.atan2(me.yy - h.y, me.xx - h.x);
+        if (Math.cos(h.wang - toward) < 0.55 || Math.cos(h.ang - toward) < 0.35) continue;
+        if (!charger || h.dist < charger.dist) charger = h;
+      }
+    }
     if (counter || hook || crossing) state.flee = null;
     if ((wrapped || pressed) && bigWrap) state.flee = { id: wrapE.id, until: now + (hunter ? 250 : CFG.fleeMs) };
+    else if (charger) state.flee = { id: charger.id, until: now + 900, pursuit: true };
     else if (pursuer && !counter && !hook) state.flee = { id: pursuer.id, until: now + 200, pursuit: true };
     else if (!state.flee && !hunter) {
       // every recorded wrap began with a much bigger head coming our way while we fed: leave before it curls
@@ -1219,7 +1242,7 @@
     const bullyAng = bullyW > 3 ? Math.atan2(by, bx) : null;
     // Food along a path can score thousands of points for one fresh kill.
     // In a closing ring this swamped even the best escape direction.
-    const leavePile = CFG === growth && (trapped || pressed || sweeping ||
+    const leavePile = CFG === growth && (trapped || pressed || sweeping || !!charger || (crowd >= 3 && threat) ||
       (trap.coverage >= 0.5 && (threat || trap.wrapFrac >= 0.33)));
     const defensive = leavePile || crowded || trapped || (pressed && bigWrap) || !!fleeE;
 
@@ -1257,7 +1280,7 @@
       cutPlan = counter || crossing || (!pursuer && hunterCut(me, world, speed, boostSpeed, omega, canBoost));
     }
     const nearbyTarget = hunter && world.heads.some(h => h.dist < 950);
-    const canForage = !cutPlan && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
+    const canForage = !cutPlan && !(closeRival && !refuel) && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
     let goal = null;
     if (hunter && !sweeping && canForage && world.foods.length) {
       goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot');
@@ -1372,7 +1395,16 @@
       Math.hypot(me.xx - world.cx, me.yy - world.cy) > world.edgeR * 0.7;
     const trafficCost = CFG === growth && !trapped && !pressed ? growthTraffic(me, world) : null;
     const edgeDistance = world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy);
-    const edgePressure = CFG === growth && !trapped ? 45 * clamp(1 - edgeDistance / 2600, 0, 1) : 0;
+    // On a long boosted turn the requested angle can face inward while
+    // the actual arc still ends beside the wall. Score the projected exit
+    // even during a breakout, keeping every collision-free route available.
+    const edgePressure = CFG === growth ? clamp(1 - edgeDistance / Math.min(3600, world.edgeR * 0.35), 0, 1) : 0;
+    const edgeCost = sim => {
+      if (!edgePressure || sim.x === undefined) return 0;
+      const clearance = world.edgeR - Math.hypot(sim.x - world.cx, sim.y - world.cy) - world.edgeShrink;
+      const loss = clamp((edgeDistance - clearance) / 500, -0.6, 1.6);
+      return edgePressure * (90 * loss + 190 * clamp(1 - clearance / 1200, 0, 1));
+    };
     const openW = threat || defensive ? 12 : 4;
     const spaceW = CFG.spaceW * (pressed || trapped || threat || fleeE ? 3 : 1);
 
@@ -1397,7 +1429,7 @@
       // enclosed: no escape heading exists and "away from the hunter" points into its ring
       const esc = (trapped || pressed || leavePile || (sweeping && !attack)) && !spin && !closed ? (trapped ? 150 : bigWrap ? 100 : 60) * gauss(angDiff(dir, trap.escape), 0.25) : 0;
       const space = spaceW * rayAt(trap, dir) / CFG.trapRange +
-        ((edgePressure || scoutInward) && !spin ? (edgePressure || 24) * Math.cos(angDiff(dir, inAng)) : 0) -
+        (scoutInward && !spin ? 24 * Math.cos(angDiff(dir, inAng)) : 0) - edgeCost(sim) -
         (trafficCost && sim.x !== undefined ? trafficCost(sim) : 0);
       const flee = closed || spin ? 0 : (fleeAng !== null ? CFG.fleeW * Math.cos(angDiff(dir, fleeAng)) : 0) +
         (bullyAng !== null ? bullyW * Math.cos(angDiff(dir, bullyAng)) : 0);
@@ -1501,11 +1533,37 @@
           const until = Math.ceil((state.lat + (swarm ? 0.58 : 0.42)) / CFG.simDt);
           contactOnly(() => {
             for (const h of world.heads) h.in0 = true;
-            const clear = cand => simulate(me, world, cand, speed, omega, false, null, until).tHit === Infinity;
+            const clear = cand => {
+              const check = v => {
+                if (simulate(me, world, cand, v, omega, false, null, until, shieldTrace).tHit !== Infinity) return false;
+                if (!swarm) return true;
+                // A physical near-miss can disappear before the server sees
+                // our next turn. Keep a latency-sized buffer at both speeds.
+                for (const h of world.heads) {
+                  if (h.dist > 950) continue;
+                  const radius = h.r + bodyRadius(me) + clamp(h.v * state.lat * 0.65, 9, 32);
+                  for (let k = 1; k <= until; k++) {
+                    const j = (k + world.lagK) * 2;
+                    const x = shieldTrace[k * 2] - h.main[j], y = shieldTrace[k * 2 + 1] - h.main[j + 1];
+                    if (x * x + y * y < radius * radius) return false;
+                  }
+                }
+                return true;
+              };
+              if (!check(speed)) return false;
+              const cruise = (me.ssp || 5.39 + 0.4 * (me.sc || 1)) * CFG.unitsPerSp;
+              return !swarm || speed < cruise * 1.1 || check(cruise);
+            };
             if (clear(shield.cand)) return;
             if (bestSafe && clear(bestSafe.cand)) { shield = null; return; }
-            if (shield !== alt && alt.sim.tHit >= CFG.coilSafeT && clear(alt.cand)) shield = alt;
-            else if (swarm) shield = null;
+            const canFlip = shield !== alt && alt.sim.tHit >= CFG.coilSafeT;
+            if (canFlip && clear(alt.cand)) { shield = alt; return; }
+            if (!swarm) return;
+            // If neither turn has the full buffer, don't throw away a
+            // contact-free coil for a route that is certain to collide.
+            const survives = cand => simulate(me, world, cand, speed, omega, false, null, until).tHit === Infinity;
+            if (survives(shield.cand)) return;
+            shield = canFlip && survives(alt.cand) ? alt : null;
           });
         }
       }
@@ -1513,7 +1571,8 @@
     state.shieldSide = shield ? shield.cand.spin : 0;
 
     let breakout = null;
-    if (trapped && !closed && !shield) {
+    const earlyExit = CFG === growth && !trapped && sweeping && wrapE.boosting;
+    if ((trapped || earlyExit) && !closed && !shield) {
       const N = trap.hit.length;
       const progress = (sim) => {
         if (sim.tHit < curHorizon) return 0;
@@ -1625,6 +1684,7 @@
       if (attack && attack.kind === 'counter' && ((attack.spin && choice.cand.spin === attack.spin) || near(choice.dir, attack.b, 0.4))) mode = 'counter';
       else if (choice.cand.spin && !choice.then) mode = closed ? 'hold' : coil ? 'coil' : 'spin';
       else if (trapped && near(choice.dir, trap.escape, 0.45)) mode = 'breakout';
+      else if (charger) mode = 'retreat';
       else if (leavePile) mode = 'clear';
       else if (hunter && fleeE) mode = 'retreat';
       else if (attack && near(choice.dir, attack.b, 0.35)) mode = attack.kind;
@@ -1673,7 +1733,9 @@
         // At full boost our tail can clear a successful crossing before the rival
         // gets there. Keep steering away, matching speed only when threatened.
         const urgentRetreat = mode === 'retreat' && (fleeE.boosting || choice.sim.soft || choice.sim.minGap < 40);
-        if (urgentRetreat && fleeE.dist < 700 && near(choice.dir, fleeAng, 0.75) && aligned(choice.dir)) boost = true;
+        if (urgentRetreat && (charger || fleeE.dist < 700) && near(choice.dir, fleeAng, 0.75) && aligned(choice.dir)) {
+          boost = !charger || edgeDistance > 1800 || near(choice.dir, inAng, Math.PI / 2);
+        }
         else if ((mode === 'cutoff' || mode === 'counter' || (mode === 'pursue' && !refuel)) && attack.boost && aligned(attack.b)) boost = true;
         else if (mode === 'feast' && foodWorthBoost && near(me.ang, goal.b, jackpot ? 0.9 : 0.6)) boost = true;
         else if (pacer && CFG.pacerBoost > 1 && !choice.cand.spin) boost = true;   // vetoed below if boosting makes the plan riskier
@@ -1706,8 +1768,15 @@
       safe: !!bestSafe, deep: state.deep, nearest: Math.round(nearest), ratio,
       bodyGap: Math.round(world.grid.gap(me.xx, me.yy, bodyRadius(me), 0)),
       edge: Math.round(world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy)) };
+    // A closed coil may last much longer than the five-second buffer.
+    // Keep the approach to the first closure until we are free again.
+    if (trap.coverage < 0.65 && trap.openGap > CFG.trapArc) state.corner = null;
+    else if (!state.corner && trap.coverage >= 0.9 && trap.gapWidth < CFG.trapArc && state.snaps.length) {
+      state.corner = [4200, 2000, 500].map(ms => state.snaps.find(s => now - s.t <= ms) || state.snap)
+        .map(s => s.mode + (s.boost ? '+' : '') + ' ' + s.nearest + '/' + s.wrap).join(' → ');
+    }
     state.snaps.push(state.snap);
-    while (state.snaps.length && now - state.snaps[0].t > 2000) state.snaps.shift();
+    while (state.snaps.length && now - state.snaps[0].t > 5000) state.snaps.shift();
     state.debug = { world, results, choice, attack, goal, trap: trapped ? trap : null };
     state.mode = mode;
     state.tier = !choice.sim || choice.sim.tHit < curHorizon ? 'NONE' : choice.sim.soft ? 'basic' : 'strict';
@@ -1900,7 +1969,7 @@
     const s = window.slither;
     const r = state.record, last = r.last;
     hudText.textContent = [
-      `SLITHER BOT 5.7.3 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
@@ -1910,7 +1979,8 @@
         `growth  ${r.length}   run ${r.lengthRun}   kills at peak ${r.atLength}`] : []),
       ...(last ? [`last    ${last.kills} kills   ${last.peak}   ${last.sec}s   ${last.mode}`,
         `danger  gap ${last.gap}  head ${last.near}  crowd ${last.crowd}  ring ${last.trap}  edge ${last.edge}`] : []),
-      ...(last?.approach?.length ? [`before  ${last.approach.map(s => s.mode + (s.boost ? '+' : '') + ' ×' + s.ratio + ' ring ' + s.ring).join(' → ')}`] : []),
+      ...(last?.approach?.length ? [`before  ${last.approach.map(s => s.mode + (s.boost ? '+' : '') + ' ×' + s.ratio + ' /' + s.ring).join(' → ')}`] : []),
+      ...(last?.corner ? [`entry   ${last.corner}`] : []),
       ...(r.history?.length ? [`recent  ${r.history.slice(-5).map(s => s.kills + 'k/' + s.peak).join('  ')}`] : []),
       `deaths  ${state.deaths}   avg life ${state.lives ? Math.round(state.lifeSum / state.lives) + 's' : '-'}`,
       `think   ${state.decideMs.toFixed(1)}ms  lag ${Math.round(state.lat * 1000)}ms  fps ${state.fps}`,
@@ -1928,7 +1998,11 @@
   function toggle(k) {
     if (k === 't') { state.enabled = !state.enabled; if (!state.enabled) steer(state.lastTarget || 0, false); }
     else if (k === 'o') state.overlay = !state.overlay;
-    else if (k === 'a') state.attack = !state.attack;
+    else if (k === 'a') {
+      state.attack = !state.attack;
+      state.lastGoal = state.crossing = state.flee = state.encircle = null;
+      state.shieldSide = 0;
+    }
     else if (k === 'b') state.boost = !state.boost;
     else if (k === 'r') state.respawn = !state.respawn;
     else return false;
@@ -2051,5 +2125,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.7.3 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

@@ -63,7 +63,7 @@ const skip = (ms) => { fake += ms; };
 // (state.lat on the page, 2026-12-04); scenarios used to inherit ~0.05 from whatever ran before them
 const LIVE_LAT = 0.14;
 const fresh = () => { global.__boost = 0; Object.assign(bot.state, { lastTarget: null, trap: null, trapFrame: 0, flee: null,
-  record: { kills: 0, length: 0, lives: 0 }, player: null, lifeId: 0, lifePeak: 0, wasPlaying: false, snaps: [],
+  attack: true, record: { kills: 0, length: 0, lives: 0 }, player: null, lifeId: 0, lifePeak: 0, wasPlaying: false, snaps: [], corner: null,
   encircle: null, encircleSkip: null, lastGoal: null, lastDangerT: 0, coilSide: 0, shieldSide: 0, breakDir: null, mode: 'idle',
   debug: null, crossing: null, fueled: false, drop: null, lostVictim: null, killAt: null, lastKills: 0, boosting: false, lat: LIVE_LAT, cmdAng: null, cmdPending: false, edgeRate: 0, edgePrev: 0, edgeT: 0 }); };
 module.exports = { snake, setWorld, bot, step, skip, G, perfNow, fresh, LIVE_LAT };

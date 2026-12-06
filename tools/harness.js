@@ -499,6 +499,13 @@ const hunterScene = (len, enemies = []) => ({
 });
 scenario('hunter: ignore loose pellets with fuel', () => hunterScene(60),
   d => !d.goal && !d.attack && d.choice.safe && bot.state.mode === 'scout');
+for (const len of [5, 40, 140]) {
+  scenario('hunter: keep pursuing a nearby rival over an open drop after 20 kills, length ' + len, () => ({
+    me: snake(1, G, G, 0, 40, { kill_count: 25 }),
+    enemies: [snake(2, G + 395, G + 110, 0, len)],
+    foods: pile(G - 430, G - 250, 30, 15),
+  }), d => !d.goal && d.attack?.id === 2 && d.choice.safe && bot.state.boosting && bot.state.mode === 'pursue');
+}
 const pullingAway = () => snake(2, G + 360, G + 40, 0, 7, { sp: 14 });
 scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunterScene(30, [pullingAway()]),
   d => d.attack?.id === 2 && !bot.state.boosting && d.choice.safe);
@@ -546,9 +553,10 @@ scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50,
 scenario('hunter: counter a tiny head-on rusher with a close pass', () => hunterScene(150, [
   snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
 ]), d => bot.state.mode === 'counter' && d.attack.lead < 0.25 && d.choice.safe && ang() > 0);
+const growthScenario = (name, build, check) => scenario(name, build, check, () => { bot.state.attack = false; });
 // Relative positions and speeds from live 1902, frame 193.
 for (const kills of [0, 20]) {
-  scenario((kills ? 'growth' : 'hunter') + ': shield against two tiny boosters', () => ({
+  (kills ? growthScenario : scenario)((kills ? 'growth' : 'hunter') + ': shield against two tiny boosters', () => ({
     me: snake(1, G, G, 1.438, 96, { wang: 1.424, sc: 1.887, sp: 8.22, scang: 0.762, kill_count: kills }),
     enemies: [
       snake(2, G + 175, G + 157, 3.559, 4, { sc: 1.019, sp: 11.33, scang: 0.995 }),
@@ -557,7 +565,7 @@ for (const kills of [0, 20]) {
   }), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.sim.tHit >= 1 &&
     d.choice.cand.spin === 1); // The other turn meets the incoming head.
 }
-scenario('growth: when two flankers close in only one needs to be boosting', () => ({
+growthScenario('growth: when two flankers close in only one needs to be boosting', () => ({
   me: snake(1, G, G, 1.438, 96, { wang: 1.424, sc: 1.887, sp: 8.22, scang: 0.762, kill_count: 20 }),
   enemies: [
     snake(2, G + 175, G + 157, 3.559, 21, { sc: 1.18, sp: 11.33, scang: 0.995 }),
@@ -613,15 +621,36 @@ dropTest(false, false);
 dropTest(true, false);
 
 // Check the phase transition against individual lives, never the session sum.
+for (const gap of [1200, 2100]) {
+  const x = G + 11000 - gap;
+  growthScenario('growth: choose a pile with turning room, edge distance ' + gap, () => ({
+    me: snake(1, x, G, 0, 170, { kill_count: 20 }), enemies: [], edgeR: 11000,
+    foods: [-1, 1].flatMap(side => Array.from({ length: side < 0 ? 8 : 18 }, (_, i) =>
+      ({ xx: x + side * (650 + i), yy: G + 4, sz: side < 0 ? 5 : 13 }))),
+  }), d => d.choice.safe && (gap === 1200 ? d.choice.sim.x < x : d.choice.sim.x > x));
+}
 for (const count of [1, 3]) {
-  scenario('growth: approach a single head but steer around groups, heads ' + count, () => ({
+  growthScenario('growth: approach a single head but steer around groups, heads ' + count, () => ({
     me: snake(1, G, G, 0, 70, { kill_count: 20 }),
     enemies: [-230, 0, 230].slice(0, count).map((dy, i) =>
       snake(i + 2, G + 1250, G + dy, Math.PI / 2, 10)),
     foods: Array.from({ length: 10 }, (_, i) => ({ xx: G + 410 + i, yy: G + 4, sz: 3 })),
   }), d => d.choice.safe && (count === 1 ? angAbs(ang()) < 0.3 : ang() < -0.6));
 }
-scenario('growth: ignore a jackpot when a rival is closing the exit', () => {
+growthScenario('growth: stay outside a long rival approaching the feeding lane', () => ({
+  me: snake(1, G, G, 0, 70, { kill_count: 20 }),
+  enemies: [snake(2, G + 1250, G + 430, Math.PI, 75)],
+  foods: Array.from({ length: 10 }, (_, i) => ({ xx: G + 410 + i, yy: G + 4, sz: 3 })),
+}), d => d.choice.safe && ang() < -0.6);
+for (const sp of [5.8, 14]) {
+  growthScenario('growth: leave a pile for a charging flanker, speed ' + sp, () => ({
+    me: snake(1, G, G, 0, 135, { kill_count: 20 }),
+    enemies: [snake(2, G - 930, G + 280, 0, 155, { sp })],
+    foods: Array.from({ length: 30 }, (_, i) => ({ xx: G + 300 + i, yy: G + 290, sz: 14 })),
+  }), d => d.choice.safe && (sp > 10 ? !d.goal && bot.state.boosting && ang() < 0 :
+    d.goal && !bot.state.boosting && bot.state.mode === 'feast'));
+}
+growthScenario('growth: ignore a jackpot when a rival is closing the exit', () => {
   const scene = wideGap();
   scene.me.kill_count = 20;
   scene.foods = pile(G - 300, G, 80, 16);
@@ -647,14 +676,18 @@ scenario('challenge: at 19 still take an open cutoff with a slower tail estimate
     ok: !st.record.twenty && st.record.kills === 12 && st.record.last.kills === 12 && !st.debug.goal });
   second.kill_count = 20;
   step();
-  results.push({ name: 'challenge: 20 in one life switches to growth immediately',
-    ok: st.record.twenty?.life === st.lifeId && st.record.kills === 20 && !!st.debug.goal });
+  results.push({ name: 'challenge: 20 in one life records the milestone and keeps hunting',
+    ok: st.record.twenty?.life === st.lifeId && st.record.kills === 20 && !st.debug.goal });
   global.playing = false;
   step();
   setWorld(snake(3, G, G, 0, 50), [], pile(G, G - 350, 30, 5));
   step();
-  results.push({ name: 'challenge: growth remains active after respawning',
-    ok: st.lastKills === 0 && st.record.kills === 20 && !!st.debug.goal });
+  results.push({ name: 'challenge: keep hunting after respawn with a saved record',
+    ok: st.lastKills === 0 && st.record.kills === 20 && !st.debug.goal });
+  setWorld(global.slither, [snake(4, G + 380, G - 400, Math.PI / 2, 200)], pile(G, G - 350, 30, 5));
+  step();
+  results.push({ name: 'challenge: saved record cannot override a live attack',
+    ok: st.mode === 'cutoff' && st.boosting && !st.debug.goal });
   // The game uses lookup tables for the displayed length.
   global.fpsls = { 50: 1334.7 };
   global.fmlts = { 50: 1 };
