@@ -561,6 +561,25 @@ for (const side of [-1, 1]) {
   }
 }
 const pullingAway = () => snake(2, G + 360, G + 40, 0, 7, { sp: 14 });
+{
+  fresh();
+  const me = snake(1, G, G, 0, 45);
+  const target = (dx, closer) => {
+    setWorld(me, [snake(2, G + 1150 + dx, G + 340, 0, 105),
+      snake(3, G + 1150, G - 340, 0, 105), ...(closer ? [closer] : [])], []);
+    step();
+    return bot.state.debug.attack?.id;
+  };
+  const first = target(-180), passing = target(100), better = target(480);
+  results.push({ name: 'hunter: keep a large target through a near tie but change for a clear advantage',
+    ok: first === 2 && passing === 2 && better === 3 });
+  const rush = target(480, snake(4, G - 350, G + 60, -0.2, 7, { sp: 13 }));
+  results.push({ name: 'hunter: immediately turn on a small attacker during a long chase',
+    ok: rush === 4 && bot.state.mode === 'counter' && bot.state.debug.choice.safe });
+}
+scenario('hunter: keep closing on a distant giant past a small passer', () => hunterScene(42, [
+  snake(2, G + 520, G - 180, 0, 5), snake(3, G + 1820, G + 380, 0, 140),
+]), d => d.attack?.id === 3 && bot.state.boosting && d.choice.safe && ang() > 0.1);
 scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunterScene(30, [pullingAway()]),
   d => d.attack?.id === 2 && !bot.state.boosting && d.choice.safe);
 scenario('hunter: leave a losing race for a reachable flank', () => hunterScene(30, [

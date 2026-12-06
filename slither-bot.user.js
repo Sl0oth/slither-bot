@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.10.3
+// @version      5.10.4
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1123,8 +1123,13 @@
   // Approach alongside the projected path. Aiming straight at the head leaves no
   // room to cross in front when the intercept window opens.
   function flankTarget(me, world, trap, inDuel) {
-    const openField = !inDuel && trap.openGap > Math.PI && trap.coverage < 0.5 &&
-      !world.heads.some(h => h.dist < 650);
+    // A small snake sliding by can briefly enter the edge of our
+    // approach. Keep closing on the bigger head unless the passer
+    // actually turns in, the lane closes, or a close attack is ready.
+    const openField = !inDuel && trap.openGap > CFG.warnArc && trap.coverage < 0.55 &&
+      !world.heads.some(h => h.dist < 650 && (h.boosting ||
+        Math.cos(Math.atan2(me.yy - h.y, me.xx - h.x) - h.wang) > 0.4));
+    const last = state.mode === 'pursue' && state.debug?.attack?.id;
     let best = null;
     for (const h of world.enemies) {
       const ux = Math.cos(h.wang), uy = Math.sin(h.wang);
@@ -1142,12 +1147,12 @@
       // a boosting head. Keep tracking it in case it turns across us.
       const openingSpeed = -leadOnRival * h.v / Math.max(h.dist, 1);
       const outOfReach = leadOnRival < -180 && openingSpeed > CFG.boostSp * CFG.unitsPerSp * 0.85;
-      // On an open approach a large head can be worth two extra seconds
-      // of sprinting. Once a nearby fight starts, range wins again.
+      // Stay with a large, reachable rival for up to one extra second
+      // when another head briefly edges ahead in the ranking.
       const blocked = rayAt(trap, b) < Math.min(distance, 700) - 60;
-      const chase = openField && !blocked && !outOfReach && h.dist < 1650 && h.len >= 60 &&
+      const chase = openField && !blocked && !outOfReach && h.dist < 2050 && h.len >= 45 &&
         Math.hypot(x - world.cx, y - world.cy) < world.edgeR - 950;
-      const value = chase ? Math.min(900, 7 * h.len) :
+      const value = chase ? Math.min(1450, 13 * h.len) + (last === h.id ? 420 : 0) :
         !inDuel && h.dist < 950 && !outOfReach ? Math.min(420, 4.2 * h.len) : Math.min(200, h.len * 1.6);
       const feeding = !inDuel && !blocked && !outOfReach && h.dist < 1450 &&
         world.foods.length >= CFG.dropCount && feedingLane(world, h, ux, uy);
@@ -2222,7 +2227,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.10.3 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.10.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2383,5 +2388,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.10.3 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.10.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
