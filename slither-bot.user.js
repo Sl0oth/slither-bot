@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.6.0
+// @version      5.6.4
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -210,6 +210,13 @@
     r.last = { id: state.lifeId, kills: state.lastKills, peak: state.lifePeak,
       sec: Math.round((now - state.spawnT) / 1000), mode: last?.mode, gap: last?.bodyGap,
       near: last?.nearest, crowd: last?.crowd, trap: last?.trap, edge: last?.edge };
+    // The last frame often reads "evade" even if a bad approach sealed
+    // the exit a second earlier. Keep just enough to diagnose the approach.
+    const before = ms => state.snaps.find(s => last.t - s.t <= ms);
+    r.last.approach = [before(1200), before(400)].filter(Boolean).map(s => ({
+      mode: s.mode, boost: s.boost, head: s.nearest, ratio: s.ratio, ring: s.trap, wrap: s.wrap,
+    }));
+    r.history = [...(r.history || []), r.last].slice(-30);
     state.lifeId = 0; state.lifePeak = 0; state.player = null;
     saveRecord();
   }
@@ -436,7 +443,14 @@
     const mySpeed = (me.sp || 5.8) * CFG.unitsPerSp;
     const aimX = me.xx + Math.cos(me.ang) * mySpeed * 0.5;
     const aimY = me.yy + Math.sin(me.ang) * mySpeed * 0.5;
+    const myLen = me.sct || me.pts.length;
+    const traffic = world.heads.filter(h => h.dist < CFG.crowdRadius).length;
     for (const e of world.heads) {
+      // A tiny snake can reverse inside our turn. Give its alternate arcs
+      // time to reach the exit of a cut, especially beside a second head.
+      // The standard close-pass margin still applies to its nominal path.
+      const nimble = e.len < myLen * CFG.ramShieldRatio;
+      e.duelWindow = state.lat + (nimble ? (traffic > 1 ? 0.44 : 0.26) : 0.1);
       const arc = (mode, v) => {
         const out = new Float64Array((n + 1) * 2);
         let x = e.x, y = e.y, a = e.ang;
@@ -559,7 +573,7 @@
           if (d < 0) risk -= d / (rr - h.r - myR) * dt * 4;
           g = d;
         }
-        if (h.id === ignoreId || (duel && t > state.lat + 0.1)) continue;
+        if (h.id === ignoreId || (duel && t > h.duelWindow)) continue;
         // the turn/lunge arcs can't be farther from the main arc than both heads could travel
         const rs = h.r + myR + CFG.margin;
         const reach = rs + (h.v + vBoost) * tt;
@@ -1104,10 +1118,16 @@
     // A lone straight charger can sweep across most predicted rays. It
     // hasn't encircled us if the open-time rays still show a wide exit.
     const closeRival = hunter && world.heads.some(h => h.dist < 460);
-    const openDuel = hunter && (pursuer || crossing || closeRival) &&
+    // A long rival sweeping sideways can already wall off most of the
+    // circle while its neck is still straight. Don't chase it around the
+    // inside of the arc. A genuine crossing still gets first choice early.
+    const sweeping = hunter && bigWrap && wrapE.len >= 65 && trap.wrapFrac >= 0.35 &&
+      Math.abs(Math.sin(Math.atan2(me.yy - wrapE.y, me.xx - wrapE.x) - wrapE.wang)) > 0.78;
+    const closingRing = sweeping && trap.wrapFrac >= 0.5;
+    const openDuel = hunter && !closingRing && (pursuer || crossing || closeRival) &&
       threat <= 1 && !crowded && !curving && trap.openGap > CFG.trapArc &&
       world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) > CFG.trapNear;
-    const wrapped = !openDuel && (trap.wrapping ||
+    const wrapped = !openDuel && (closingRing || trap.wrapping ||
       (trap.wrapFrac >= 0.5 && !!wrapE && wrapE.len >= myLen * 0.5 && (curving || trap.wrapFrac >= 0.6)) ||
       // any size: a snake curled over half a turn round a third of us while the ring is half shut
       // (live: a len-64 snake boosted round us at a kill pile; we fed until the gap was gone)
@@ -1192,7 +1212,7 @@
     const nearbyTarget = hunter && world.heads.some(h => h.dist < 950);
     const canForage = !cutPlan && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
     let goal = null;
-    if (hunter && canForage && world.foods.length) {
+    if (hunter && !sweeping && canForage && world.foods.length) {
       goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot');
       if (goal) goal.killDrop = true;
       else if (refuel && (!nearbyTarget || myLen <= CFG.refuelAt)) {
@@ -1212,7 +1232,7 @@
         attack = { kind: 'counter', id: duel.id, b, w: CFG.attackW, boost: false,
           x: me.xx + Math.cos(b) * duel.dist, y: me.yy + Math.sin(b) * duel.dist };
         state.encircle = null;
-      } else if (!crowded && !goal && (calm || (!trapped && !pressed && !fleeE && threat <= 1 && nearbyTarget))) {
+      } else if (!sweeping && !crowded && !goal && (calm || (!trapped && !pressed && !fleeE && threat <= 1 && nearbyTarget))) {
         if (closeRival) state.encircle = null;
         const enc = !closeRival && encircleTarget(me, world);
         attack = enc ? { ...enc, kind: 'encircle', w: CFG.encircleW } : flankTarget(me, world, trap);
@@ -1237,7 +1257,16 @@
       if (attack && crowd <= 1) world.ignoreRiskId = attack.id;
     }
 
-    if (hunter && canBoost && !refuel && !cutPlan && attack && (attack.kind === 'pursue' || hook)) {
+    // Work around the outside of traffic until a real crossing opens.
+    // Boosting on approach spent the only safe turn between two tiny heads.
+    const busyApproach = attack?.kind === 'pursue' &&
+      (crowd >= 3 || (trap.coverage >= 0.38 && (crowd >= 2 ||
+        world.heads.some(h => h.id === attack.id && h.len < myLen * CFG.ramShieldRatio))));
+    if (busyApproach) {
+      attack.boost = false;
+      attack.w *= 0.3;
+    }
+    if (hunter && !busyApproach && canBoost && !refuel && !cutPlan && attack && (attack.kind === 'pursue' || hook)) {
       cutPlan = shoulderRun(me, world, attack, boostSpeed, omega);
       if (cutPlan) attack = cutPlan.attack;
     }
@@ -1276,7 +1305,7 @@
       cands.push({ target: attack.b });
       // Only the chosen rival gets the close-pass margin. Try both sides
       // of its shoulder, keeping the normal margins for every other snake.
-      if (hunter && !cutPlan && (hook || attack.kind === 'pursue')) {
+      if (hunter && !busyApproach && !cutPlan && (hook || attack.kind === 'pursue')) {
         for (let i = -6; i <= 6; i++) cands.push({ target: angNorm(attack.b + i * 0.075), duelId: attack.id });
       }
     }
@@ -1316,7 +1345,7 @@
       const gb = !goal ? 0 : FG.m ? goalW * clamp((goal.d - Math.sqrt(sim.gd2)) / goalReach, 0, 1)
         : !spin ? goalW * gauss(angDiff(dir, goal.b), 0.25) : 0;
       // enclosed: no escape heading exists and "away from the hunter" points into its ring
-      const esc = (trapped || pressed) && !spin && !closed ? (trapped ? 150 : bigWrap ? 100 : 60) * gauss(angDiff(dir, trap.escape), 0.25) : 0;
+      const esc = (trapped || pressed || (sweeping && !attack)) && !spin && !closed ? (trapped ? 150 : bigWrap ? 100 : 60) * gauss(angDiff(dir, trap.escape), 0.25) : 0;
       const space = spaceW * rayAt(trap, dir) / CFG.trapRange +
         (scoutInward && !spin ? 24 * Math.cos(angDiff(dir, inAng)) : 0);
       const flee = closed || spin ? 0 : (fleeAng !== null ? CFG.fleeW * Math.cos(angDiff(dir, fleeAng)) : 0) +
@@ -1372,7 +1401,7 @@
     const ramShield = hunter && myLen >= CFG.coilLen && world.heads.some(h =>
       h.boosting && h.dist < 650 && h.len < myLen * CFG.ramShieldRatio);
     const shieldRatio = ramShield ? CFG.ramShieldRatio : CFG.coilSmall;
-    if (!cutPlan && !hook && shieldRatio > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
+    if (!cutPlan && (!hook || (ramShield && crowd > 1)) && shieldRatio > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
       let pest = null;
       for (const h of world.heads) {
         if (h.dist > CFG.crowdRadius) continue;
@@ -1595,11 +1624,13 @@
     if (hunter && mode !== 'loot' && mode !== 'refuel') goal = null;
     state.lastGoal = goal;
     if (mode === 'evade' || mode === 'escape' || mode === 'breakout' || mode === 'shield' || (mode === 'dodge' && choice.sim.risk > 0.05)) state.lastDangerT = now;
-    let nearest = Infinity;
-    for (const h of world.heads) if (h.dist < nearest) nearest = h.dist;
+    let nearest = Infinity, ratio = 0;
+    for (const h of world.heads) if (h.dist < nearest) {
+      nearest = h.dist; ratio = Math.round(100 * h.len / myLen) / 100;
+    }
     state.snap = { t: now, len: scoreOf(me), mode, boost, crowd, threat, trap: +trap.coverage.toFixed(2), wrap: +trap.wrapFrac.toFixed(2),
       bend: wrapE ? +wrapE.bend.toFixed(1) : 0, trapped, pressed, flee: !!fleeE,
-      safe: !!bestSafe, deep: state.deep, nearest: Math.round(nearest),
+      safe: !!bestSafe, deep: state.deep, nearest: Math.round(nearest), ratio,
       bodyGap: Math.round(world.grid.gap(me.xx, me.yy, bodyRadius(me), 0)),
       edge: Math.round(world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy)) };
     state.snaps.push(state.snap);
@@ -1796,7 +1827,7 @@
     const s = window.slither;
     const r = state.record, last = r.last;
     hudText.textContent = [
-      `SLITHER BOT 5.6.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.6.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
@@ -1805,6 +1836,8 @@
       ...(r.twenty ? [`growth  ${r.length}   kills at peak ${r.atLength}`] : []),
       ...(last ? [`last    ${last.kills} kills   ${last.peak}   ${last.sec}s   ${last.mode}`,
         `danger  gap ${last.gap}  head ${last.near}  crowd ${last.crowd}  ring ${last.trap}`] : []),
+      ...(last?.approach?.length ? [`before  ${last.approach.map(s => s.mode + (s.boost ? '+' : '') + ' ×' + s.ratio + ' ring ' + s.ring).join(' → ')}`] : []),
+      ...(r.history?.length ? [`recent  ${r.history.slice(-5).map(s => s.kills + 'k/' + s.peak).join('  ')}`] : []),
       `deaths  ${state.deaths}   avg life ${state.lives ? Math.round(state.lifeSum / state.lives) + 's' : '-'}`,
       `think   ${state.decideMs.toFixed(1)}ms  lag ${Math.round(state.lat * 1000)}ms  fps ${state.fps}`,
       ...(state.liveBuild ? [`build   ${state.liveBuild.slice(0, 8)}   swaps ${state.swaps}`] : []),
@@ -1944,5 +1977,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.6.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.6.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

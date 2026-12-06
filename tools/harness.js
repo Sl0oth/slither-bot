@@ -488,6 +488,10 @@ withCfg({ ...armB, coilSmall: 0, softBoostHead: true }, () => sequence('softBoos
   (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && dirs.every((a) => angAbs(a - 0.33) > 0.8)));
 
 bot.CFG.hunter = hunterDefault;
+sequence('hunter 7038: do not chase the inside of a forming ring', '7038_seq', 6, i => i >= 1,
+  dirs => dirs.length === 5 && dirs.every(a => angAbs(a - 1.4) < 0.6));
+sequence('hunter 3777: take the opening despite a straight neck', '3777_seq', 4, () => true,
+  (dirs, ex) => dirs.length === 4 && ex.every(s => s.mode === 'breakout'));
 const hunterScene = (len, enemies = []) => ({
   me: snake(1, G, G, 0, len), enemies, foods: pile(G, G - 500, 45, 5),
 });
@@ -534,6 +538,14 @@ scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50,
 scenario('hunter: counter a tiny head-on rusher with a close pass', () => hunterScene(150, [
   snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
 ]), d => bot.state.mode === 'counter' && d.attack.lead < 0.25 && d.choice.safe && ang() > 0);
+// Relative positions and speeds from live 1902, frame 193.
+scenario('hunter: two tiny boosters can turn into the exit of a cutoff', () => ({
+  me: snake(1, G, G, 1.438, 96, { wang: 1.424, sc: 1.887, sp: 8.22, scang: 0.762 }),
+  enemies: [
+    snake(2, G + 175, G + 157, 3.559, 4, { sc: 1.019, sp: 11.33, scang: 0.995 }),
+    snake(3, G - 128, G - 77, 2.626, 4, { sc: 1.019, sp: 14, scang: 0.995 }),
+  ], foods: [],
+}), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.sim.tHit >= 1);
 for (const side of [-1, 1]) {
   scenario('hunter: sprint inside before the turn, side ' + side, () => hunterScene(50, [
     snake(2, G - 45, G + side * 105, 0, 25),
