@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.8
+// @version      5.9.9
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -2175,12 +2175,13 @@
         ' · fight ' + share(actions.fight) + ' · retreat ' + share(actions.retreat) +
         ' · lag ' + share(actions.lag) + (drops ? ' · ' + drops : '') : '';
       const prior = last ? ' · last ' + last.kills + '/' + last.peak + ' ' + last.mode : '';
+      const records = ' · best ' + Math.max(state.best, r.length) + ' · record ' + r.kills + ' kills';
       document.title = state.enabled && document.hidden ?
-        gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length + stats + prior : gameTitle;
+        gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + records + stats + prior : gameTitle;
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.9.8 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.9 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2341,5 +2342,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.8 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.9 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
