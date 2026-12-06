@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.3
+// @version      5.9.4
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1020,6 +1020,21 @@
     return null;
   }
 
+  // Opponents following a kill trail have a predictable line. Prefer
+  // intercepting one of them when choosing between open approaches.
+  // This never supplies a steering point or overrides a close fight.
+  function feedingLane(world, h, ux, uy) {
+    let count = 0;
+    for (const f of world.foods) {
+      if (!f.rich) continue;
+      const dx = f.x - h.x, dy = f.y - h.y;
+      const along = dx * ux + dy * uy;
+      if (along < 0 || along > 420 || Math.abs(dx * uy - dy * ux) > h.r + 85) continue;
+      if (++count >= CFG.dropCount) return true;
+    }
+    return false;
+  }
+
   // Approach alongside the projected path. Aiming straight at the head leaves no
   // room to cross in front when the intercept window opens.
   function flankTarget(me, world, trap, inDuel) {
@@ -1044,8 +1059,11 @@
       // closing on a larger drop. No size preference can delay a live
       // cutoff, counter or shoulder pass already within striking range.
       const value = Math.min(420, 4.2 * h.len);
+      const blocked = rayAt(trap, b) < Math.min(distance, 700) - 60;
+      const feeding = !inDuel && !blocked && !outOfReach && h.dist < 1450 &&
+        world.foods.length >= CFG.dropCount && feedingLane(world, h, ux, uy);
       const cost = distance + 120 * Math.abs(angDiff(b, me.ang)) +
-        (rayAt(trap, b) < Math.min(distance, 700) - 60 ? 600 : 0) +
+        (blocked ? 600 : 0) - (feeding ? 310 : 0) +
         (outOfReach ? 900 : 0.45 * openingSpeed) - (!inDuel && h.dist < 950 && !outOfReach ? value : Math.min(200, h.len * 1.6));
       if (!best || cost < best.cost) best = {
         kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW,
@@ -2076,12 +2094,15 @@
     if (now >= nextTitle) {
       nextTitle = now + 2000;
       const live = playing ? state.lastKills + ' kills · ' + state.lastScore + ' · ' + state.mode : 'respawning';
+      const stats = actions?.total && CFG.hunter ?
+        ' · fight ' + share(actions.fight) + ' · retreat ' + share(actions.retreat) +
+        ' · lag ' + share(actions.lag) : '';
       document.title = state.enabled && document.hidden ?
-        gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
+        gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length + stats : gameTitle;
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.9.3 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2241,5 +2262,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.3 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

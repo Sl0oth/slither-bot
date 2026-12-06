@@ -528,6 +528,15 @@ for (const side of [-1, 1]) {
   scenario('hunter: set up the more valuable of two open flanks, side ' + side, () => hunterScene(45, [
     snake(2, G + 515, G - side * 200, 0, 6), snake(3, G + 690, G + side * 200, 0, 100),
   ]), d => d.attack?.id === 3 && d.choice.safe && bot.state.mode === 'pursue' && ang() * side > 0);
+  for (const ahead of [true, false]) {
+    scenario('hunter: intercept a feeder only with a trail ahead, side ' + side + ', ahead ' + ahead, () => ({
+      ...hunterScene(40, [snake(2, G + 620, G - side * 245, 0, 30), snake(3, G + 730, G + side * 245, 0, 30)]),
+      foods: Array.from({ length: 8 }, (_, i) => ({
+        xx: G + 730 + (ahead ? 1 : -1) * (60 + 22 * i), yy: G + side * 245, sz: 15,
+      })),
+    }), d => !d.goal && d.choice.safe && bot.state.mode === 'pursue' && d.attack.id === (ahead ? 3 : 2) &&
+      ang() * side * (ahead ? 1 : -1) > 0);
+  }
 }
 const pullingAway = () => snake(2, G + 360, G + 40, 0, 7, { sp: 14 });
 scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunterScene(30, [pullingAway()]),
