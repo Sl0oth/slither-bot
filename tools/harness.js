@@ -503,21 +503,23 @@ scenario('hunter: abandon fuel to turn on a chaser', () => hunterScene(4, [snake
 for (const len of [5, 60, 250]) {
   scenario('hunter: flank length ' + len, () => hunterScene(30, [snake(2, G + 850, G + 150, 0.4, len)]),
     d => d.attack?.kind === 'pursue' && d.attack.id === 2 && !d.goal && d.choice.safe && bot.state.mode === 'pursue');
-  scenario('hunter: flee length ' + len, () => hunterScene(30, [snake(2, G - 390, G + 90, -0.2, len, { sp: 13 })]),
-    d => !d.attack && !d.goal && bot.state.snap.flee && (d.choice.safe || (bot.state.mode === 'escape' && !d.results.some(r => r.safe))) && Math.cos(ang()) > 0.5);
+  scenario('hunter: turn into a boosting chaser of length ' + len, () => hunterScene(30, [
+    snake(2, G - 390, G + 90, -0.2, len, { sp: 13 }),
+  ]), d => d.attack?.kind === 'counter' && d.attack.id === 2 && !d.goal && !bot.state.snap.flee &&
+    d.choice.safe && !d.choice.sim.soft && Math.cos(ang()) < -0.5);
 }
 scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50, [
-  snake(2, G + 380, G - 500, Math.PI / 2, 200),
+  snake(2, G + 380, G - 400, Math.PI / 2, 200),
 ]), d => bot.state.mode === 'cutoff' && bot.state.boosting && d.choice.safe && !d.choice.sim.soft && !d.goal);
 
 // Enter the target's forward cone on an active cutoff. A sudden boost
 // invalidates the old heading, but a fresh close counter can still win.
 {
   const rival = (y) => snake(2, G + 380, G - y, Math.PI / 2, 60);
-  setWorld(snake(1, G, G, 0, 50), [rival(500)], []);
+  setWorld(snake(1, G, G, 0, 50), [rival(400)], []);
   fresh(); step();
   const heading = ang();
-  const target = rival(300);
+  const target = rival(190);
   setWorld(snake(1, G + 300, G, 0, 50, { sp: 13.5 }), [target], []);
   step();
   results.push({ name: 'hunter: finish a safe crossing as the target comes into line',
@@ -526,12 +528,20 @@ scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50,
   step();
   const { attack, choice } = bot.state.debug;
   results.push({ name: 'hunter: recalculate a close counter when the target accelerates',
-    ok: bot.state.mode === 'counter' && attack?.id === 2 && attack.lead > 0 && attack.lead <= 0.45 &&
+    ok: bot.state.mode === 'counter' && attack?.id === 2 && attack.lead > 0 && attack.lead <= 0.32 &&
       choice.safe && !choice.sim.soft && angAbs(ang() - heading) > 0.2 });
 }
-scenario('hunter: turn away and shield against tiny rushers', () => hunterScene(150, [
+scenario('hunter: counter a tiny head-on rusher with a close pass', () => hunterScene(150, [
   snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
-]), d => bot.state.mode === 'shield' && d.choice.cand.spin === -1 && !bot.state.boosting);
+]), d => bot.state.mode === 'counter' && d.attack.lead < 0.25 && d.choice.safe && ang() > 0);
+for (const side of [-1, 1]) {
+  scenario('hunter: sprint inside before the turn, side ' + side, () => hunterScene(50, [
+    snake(2, G - 45, G + side * 105, 0, 25),
+  ]), d => bot.state.boosting && d.choice.safe && ang() * side > 0.2 && d.attack.id === 2);
+  scenario('hunter: turn hard across a parallel rival, side ' + side, () => hunterScene(50, [
+    snake(2, G - 140, G + side * 105, 0, 25),
+  ]), d => bot.state.mode === 'cutoff' && d.choice.safe && ang() * side > 1 && d.attack.lead < 0.23);
+}
 scenario('hunter: turn back for a slow pursuer', () => hunterScene(150, [
   snake(2, G - 470, G + 70, 0, 7),
 ]), d => bot.state.mode === 'counter' && d.attack?.id === 2 && d.choice.safe && Math.cos(ang()) < 0);
@@ -539,8 +549,8 @@ scenario('hunter: cross close enough to leave less than a third of a second', ()
   snake(2, G + 380, G - 300, Math.PI / 2, 60),
 ]), d => bot.state.mode === 'cutoff' && d.attack.lead > 0 && d.attack.lead < 1 / 3 && d.choice.safe);
 scenario('hunter: approach from the side if a cutoff would be too early', () => hunterScene(50, [
-  snake(2, G + 380, G - 600, Math.PI / 2, 60),
-]), d => d.attack?.kind === 'pursue' && d.choice.safe);
+  snake(2, G + 380, G - 500, Math.PI / 2, 60),
+]), d => d.attack?.kind === 'pursue' && d.choice.safe && ang() < -0.3);
 
 scenario('hunter: collect an existing pile without witnessing the kill', () => ({
   ...hunterScene(60), foods: pile(G + 510, G + 30, 8, 13.6),
@@ -549,7 +559,7 @@ scenario('hunter: skip isolated large pellets', () => ({
   ...hunterScene(60), foods: pile(G + 510, G + 30, 2, 13.6),
 }), d => !d.goal && bot.state.mode === 'scout');
 scenario('hunter: take a safe cutoff before an open pile', () => ({
-  ...hunterScene(50, [snake(2, G + 380, G - 500, Math.PI / 2, 200)]), foods: pile(G, G + 300, 20, 13.6),
+  ...hunterScene(50, [snake(2, G + 380, G - 400, Math.PI / 2, 200)]), foods: pile(G, G + 300, 20, 13.6),
 }), d => !d.goal && d.choice.safe && bot.state.mode === 'cutoff');
 
 function dropTest(contested, credited) {

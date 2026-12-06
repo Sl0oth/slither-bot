@@ -7,9 +7,9 @@ windows while it plays.
 
 ## Hunter behavior
 
-Hunter attacks snakes of any size. It aims to cross just before the other head reaches its trail, with a predicted gap of at most 0.45 seconds. It accounts for steering delay, turns and how quickly its own tail will clear the lane. If the timing is off, it approaches from the side.
+Hunter attacks snakes of any size. It runs close alongside the other head, then turns sharply across its path. It only commits to a new cutoff when the opponent is predicted to reach the trail within 0.32 seconds of the crossing. It accounts for steering delay, turns and how quickly its own tail will clear the lane.
 
-When a snake comes after it, Hunter looks for a counterattack or turns back around the attacker’s flank. It accepts tighter passes against that opponent and keeps collision checks for bodies, bystanders and the arena edge. It can still evade a direct rush or break out of a closing ring.
+When a snake charges, Hunter tries to turn into the attack and cut across its head. It accepts tighter passes against that opponent and keeps collision checks for bodies, bystanders and the arena edge. It can still evade a direct collision or break out of a closing ring. Once the ring opens, Hunter can reengage after a quarter of a second.
 
 A cutoff takes priority over food. Hunter collects uncontested groups of at least three large pellets from any dead snake, plus small leftovers from its own kills. At 4 segments it can refuel on ordinary food up to 6. Press **A** to switch off hunting and return to feeding.
 

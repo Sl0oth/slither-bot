@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.4.2
+// @version      5.5.0
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -56,7 +56,7 @@
     // Recorded Slither.io pellets cluster at sizes 3–9.4 and 13.6–17.
     dropSize: 12,
     dropCount: 3,
-    maxCutLead: 0.45,     // max seconds from crossing to predicted contact with our trail
+    maxCutLead: 0.32,     // max seconds from crossing to predicted contact with our trail
     ramShieldRatio: 0.18, // turn away into a tight coil against tiny boosting attackers
     boostReserve: 6,       // stop gathering as soon as we can sustain a short sprint
     refuelAt: 4,
@@ -199,7 +199,7 @@
       b.push(seg);
     }
     // kMax: trail segments laid after step kMax don't exist yet; kNow: body segments gone by step kNow (tail) are skipped
-    gap(x, y, myR, margin, kMax = Infinity, kNow = 0) {
+    gap(x, y, myR, margin, kMax = Infinity, kNow = 0, duelId = null) {
       const c = this.cell;
       const cx = Math.floor(x / c), cy = Math.floor(y / c);
       let best = Infinity;
@@ -210,7 +210,8 @@
           for (let n = 0; n < b.length; n++) {
             const s = b[n];
             if (s.k > kMax || s.g < kNow || s.r < this.rSkip) continue;
-            const d = Math.sqrt(segDist2(x, y, s.ax, s.ay, s.bx, s.by)) - (s.r + myR + margin);
+            const pad = duelId !== null && s.sid === duelId ? 6 : margin;
+            const d = Math.sqrt(segDist2(x, y, s.ax, s.ay, s.bx, s.by)) - (s.r + myR + pad);
             if (d < best) best = d;
           }
         }
@@ -478,7 +479,7 @@
       if (bg < 0) { if (bg < -world.bodySlack) return { tHit: t, minGap: bg, risk, soft, path, food, gd2 }; risk -= bg / CFG.margin * dt * 2; }
       if (bg < g) g = bg;
 
-      const tg = world.trail.gap(x, y, myR, CFG.margin, k, k);
+      const tg = world.trail.gap(x, y, myR, CFG.margin, k, k, cand.duelId);
       if (tg < 0) { if (tg < -world.trailSlack) return { tHit: t, minGap: tg, risk, soft, path, food, gd2 }; risk -= tg / CFG.margin * dt * 2; }
       if (tg < g) g = tg;
 
@@ -490,7 +491,7 @@
         // A duel accepts a close pass against this one head. Keep body, wall
         // and bystander margins, and still veto an immediate turn or lunge.
         const duel = cand.duelId != null && cand.duelId === h.id;
-        const pad = duel ? 8 + Math.min(18, h.v * tt * 0.08)
+        const pad = duel ? 5 + Math.min(11, h.v * tt * 0.045)
           : CFG.headMargin + Math.min(160, h.v * tt * CFG.headUncertainty);
         const rr = h.r + myR + pad;
         const mx = x - h.main[ix], my = y - h.main[iy];
@@ -503,7 +504,7 @@
           if (d < 0) risk -= d / (rr - h.r - myR) * dt * 4;
           g = d;
         }
-        if (h.id === ignoreId || (duel && t > state.lat + 0.22)) continue;
+        if (h.id === ignoreId || (duel && t > state.lat + 0.1)) continue;
         // the turn/lunge arcs can't be farther from the main arc than both heads could travel
         const rs = h.r + myR + CFG.margin;
         const reach = rs + (h.v + vBoost) * tt;
@@ -813,7 +814,7 @@
       if (h.dist > 1000 || (challenger && h !== challenger)) continue;
       const contact = h.r + bodyRadius(me);
       const m = h.main;
-      const minLead = Math.max(0.08, state.lat * 0.75);
+      const minLead = Math.max(0.065, state.lat * 0.55);
       // Aim along the actual predicted arc, including when the other snake is
       // turning into us. Sample both sides of the earliest reachable point.
       for (const boosted of (mayBoost ? [false, true] : [false])) {
@@ -821,28 +822,41 @@
         const maxLead = Math.min(CFG.maxCutLead, (bodyLength + contact) / v);
         if (maxLead < minLead || h.dist > (v + h.v) * curHorizon + contact) continue;
         let prev = null;
-        for (let j = 4; j <= steps; j++) {
-          const ix = 2 * (j + world.lagK);
-          const dx = m[ix] - me.xx, dy = m[ix + 1] - me.yy;
-          // During input lag and the first half of the turn we are still
-          // travelling along our old heading. Aim from that projected position.
-          const bend = Math.abs(angDiff(Math.atan2(dy, dx), me.ang));
-          const run = Math.min(j * dt * 0.65, state.lat + bend / (2 * omega)) * v;
-          const ax = dx - run * Math.cos(me.ang), ay = dy - run * Math.sin(me.ang);
-          const b = Math.atan2(ay, ax), turn = Math.abs(angDiff(me.ang, b));
-          if (turn > (boosted ? 1.15 : CFG.cutoffMaxTurn)) continue;
-          const slack = j * dt - (run + Math.hypot(ax, ay)) / v - contact / h.v;
-          if (slack < minLead - 0.15 || slack > maxLead + turn / omega + state.lat) continue;
-          if (prev !== null && Math.abs(angDiff(b, prev)) < 0.025) continue;
+        // A parallel run needs a hard turn across the lane. Aiming at a
+        // sequence of future head positions alone misses those tight hooks.
+        const laneSide = (me.yy - h.y) * Math.cos(h.wang) - (me.xx - h.x) * Math.sin(h.wang);
+        const hooks = h.dist < 440 && Math.abs(laneSide) > 10 ? 9 : 0;
+        for (let j = 4 - hooks; j <= steps; j++) {
+          let b, turn;
+          if (j < 4) {
+            b = angNorm(h.wang - Math.sign(laneSide) * (0.6 + (3 - j) * 0.24));
+            turn = Math.abs(angDiff(me.ang, b));
+          } else {
+            const ix = 2 * (j + world.lagK);
+            const dx = m[ix] - me.xx, dy = m[ix + 1] - me.yy;
+            // During input lag and the first half of the turn we are still
+            // travelling along our old heading. Aim from that projected position.
+            const bend = Math.abs(angDiff(Math.atan2(dy, dx), me.ang));
+            const run = Math.min(j * dt * 0.65, state.lat + bend / (2 * omega)) * v;
+            const ax = dx - run * Math.cos(me.ang), ay = dy - run * Math.sin(me.ang);
+            b = Math.atan2(ay, ax);
+            turn = Math.abs(angDiff(me.ang, b));
+            const slack = j * dt - (run + Math.hypot(ax, ay)) / v - contact / h.v;
+            if (slack < minLead - 0.15 || slack > maxLead + turn / omega + state.lat) continue;
+          }
+          if (turn > (boosted && !hooks ? 1.25 : CFG.cutoffMaxTurn)) continue;
+          if (prev !== null && Math.abs(angDiff(b, prev)) < 0.014) continue;
           prev = b;
           const cand = { target: b, duelId: h.id };
           const sim = simulate(me, world, cand, v, omega, false, null, null, cutTrace);
           if (!safeCrossing(sim)) continue;
-          // Test points close to the proposed crossing. Interpolate the time the
-          // head reaches the lane so fast opponents can't skip between ticks.
-          const ux = (m[ix] - m[ix - 2]) / (h.v * dt), uy = (m[ix + 1] - m[ix - 1]) / (h.v * dt);
-          for (let k = Math.max(1, j - Math.ceil((maxLead + contact / h.v) / dt) - 3);
-               k <= Math.min(steps, j + 2); k++) {
+          // At each point along our turn, find the opponent's expected
+          // course just after us and interpolate the actual lane crossing.
+          const lag = Math.round((contact / h.v + 0.16) / dt);
+          for (let k = 1; k <= steps; k++) {
+            const arrival = Math.min(steps, k + lag);
+            const ix = 2 * (arrival + world.lagK);
+            const ux = (m[ix] - m[ix - 2]) / (h.v * dt), uy = (m[ix + 1] - m[ix - 1]) / (h.v * dt);
             const x = cutTrace[2 * k], y = cutTrace[2 * k + 1];
             const rx = x - m[ix], ry = y - m[ix + 1];
             const side = ry * ux - rx * uy;
@@ -852,9 +866,9 @@
             const along = rx * ux + ry * uy - frac * ((x - cutTrace[2 * k - 2]) * ux + (y - cutTrace[2 * k - 1]) * uy);
             if (Math.abs(along) > h.v * 0.18) continue;
             const crossTime = (k - frac) * dt;
-            const lead = j * dt + (along - contact) / h.v - crossTime;
+            const lead = arrival * dt + (along - contact) / h.v - crossTime;
             if (lead < minLead || lead > maxLead) continue;
-            const cost = lead * 2 + crossTime * 0.45 + sim.risk * 3 + turn * 0.08;
+            const cost = lead * 3 + crossTime * 0.5 + sim.risk * 3 + turn * 0.035;
             if (!best || cost < best.cost) best = {
               cost, boosted, cand, sim, dir: b, safe: true,
               attack: { kind: challenger ? 'counter' : 'cutoff', b, x, y, id: h.id, w: CFG.attackW, boost: boosted, lead, crossTime },
@@ -875,13 +889,40 @@
     const cut = state.crossing;
     if (!cut || now > cut.until || !mayBoost) return null;
     const h = world.heads.find(e => e.id === cut.attack.id);
-    if (!h || (h.boosting && !cut.wasBoosting) || Math.abs(angDiff(h.wang, cut.course)) > 0.24 ||
+    if (!h || (h.boosting && !cut.wasBoosting) || Math.abs(angDiff(h.wang, cut.course)) > 0.13 ||
         Math.abs(angDiff(h.ang, cut.course)) > 0.35) return null;
     const side = (me.yy - h.y) * Math.cos(cut.course) - (me.xx - h.x) * Math.sin(cut.course);
     if (side * cut.side < -(h.r + bodyRadius(me) + 35)) return null;
     const sim = simulate(me, world, cut.cand, boostSpeed, omega, state.overlay);
     if (!safeCrossing(sim)) return null;
     return { ...cut, sim, safe: true, dir: cut.cand.target };
+  }
+
+  // Alongside another snake, a cruise-speed turn can run into its neck.
+  // Check a short sprint into the inside lane, then straighten out next to
+  // the head. Recheck for a tighter crossing every tick during the sprint.
+  function shoulderRun(me, world, attack, boostSpeed, omega) {
+    const h = world.heads.find(e => e.id === attack.id);
+    if (!h || h.dist > 480 || Math.abs(angDiff(me.ang, h.wang)) > 0.95) return null;
+    const ux = Math.cos(h.wang), uy = Math.sin(h.wang);
+    const dx = me.xx - h.x, dy = me.yy - h.y;
+    const side = dy * ux - dx * uy, ahead = dx * ux + dy * uy;
+    if (ahead > 120 || Math.abs(side) < 12) return null;
+    const run = clamp((100 - ahead) / Math.max(100, boostSpeed - h.v), 0.25, 0.65);
+    const steps = Math.round(run / CFG.simDt);
+    const then = { target: h.wang, duelId: h.id };
+    for (const gap of [18, 32, 52, 78]) {
+      const offset = Math.sign(side) * (bodyRadius(me) + h.r + gap);
+      const b = angNorm(h.wang + Math.atan2(offset - side, boostSpeed * run));
+      const cand = { target: b, duelId: h.id };
+      const pre = simulate(me, world, cand, boostSpeed, omega, state.overlay, null, steps);
+      if (pre.tHit !== Infinity) continue;
+      const sim = simulate(me, world, then, boostSpeed, omega, state.overlay, pre);
+      if (!safeCrossing(sim)) continue;
+      return { cand, dir: b, sim, safe: true, boosted: true,
+        attack: { ...attack, b, x: pre.x, y: pre.y, boost: true } };
+    }
+    return null;
   }
 
   // Approach alongside the projected path. Aiming straight at the head leaves no
@@ -891,8 +932,10 @@
     for (const h of world.enemies) {
       const ux = Math.cos(h.wang), uy = Math.sin(h.wang);
       const side = (me.yy - h.y) * ux - (me.xx - h.x) * uy >= 0 ? 1 : -1;
-      const offset = h.r + bodyRadius(me) + 85 + h.v * state.lat;
-      const lead = clamp(0.8 * h.dist, 220, 500);
+      // Stay close to the shoulder until we have enough lead to turn in.
+      // A distant waypoint made us peel away as the two heads drew level.
+      const offset = h.r + bodyRadius(me) + 24 + Math.min(24, h.v * state.lat * 0.4);
+      const lead = clamp(0.55 * h.dist, 65, 400);
       const x = h.x + ux * lead - side * uy * offset, y = h.y + uy * lead + side * ux * offset;
       const b = Math.atan2(y - me.yy, x - me.xx);
       if (Math.hypot(x - world.cx, y - world.cy) > world.edgeR - 250) continue;
@@ -1002,25 +1045,30 @@
     const wrapE = trap.wrapId !== null ? world.enemies.find((e) => e.id === trap.wrapId) : null;
     const bigWrap = !!wrapE && wrapE.len >= myLen * 0.8;
     const curving = !!wrapE && Math.abs(wrapE.bend) >= 1.2;
-    const wrapped = trap.wrapping ||
+    // A lone straight charger can sweep across most predicted rays. It
+    // hasn't encircled us if the open-time rays still show a wide exit.
+    const closeRival = hunter && world.heads.some(h => h.dist < 460);
+    const openDuel = hunter && (pursuer || crossing || closeRival) &&
+      threat <= 1 && !crowded && !curving && trap.openGap > CFG.trapArc &&
+      world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) > CFG.trapNear;
+    const wrapped = !openDuel && (trap.wrapping ||
       (trap.wrapFrac >= 0.5 && !!wrapE && wrapE.len >= myLen * 0.5 && (curving || trap.wrapFrac >= 0.6)) ||
       // any size: a snake curled over half a turn round a third of us while the ring is half shut
       // (live: a len-64 snake boosted round us at a kill pile; we fed until the gap was gone)
-      (!!wrapE && Math.abs(wrapE.bend) >= 2 && trap.wrapFrac >= 0.33 && trap.gapWidth < CFG.warnArc);
-    const trapped = trap.gapWidth < CFG.trapArc || wrapped;
+      (!!wrapE && Math.abs(wrapE.bend) >= 2 && trap.wrapFrac >= 0.33 && trap.gapWidth < CFG.warnArc));
+    const trapped = (!openDuel && trap.gapWidth < CFG.trapArc) || wrapped;
     const closed = trapped && trap.openGap === 0;   // no ray gets out even before heads close it: nothing to break out through
     // ring forming: leave while the opening is wide (far arc narrow only counts when one snake curls around us)
-    const pressed = !trapped && (trap.gapWidth < CFG.warnArc || (curving && trap.farGap < CFG.trapArc && trap.wrapFrac >= 0.25) ||
+    const pressed = !openDuel && !trapped && (trap.gapWidth < CFG.warnArc || (curving && trap.farGap < CFG.trapArc && trap.wrapFrac >= 0.25) ||
       (curving && bigWrap && trap.wrapFrac >= 0.33));
     // Try the challenger's lane first. If a cut isn't open, swing onto a
     // flank and try again next tick. Only disengage under immediate pressure.
     if (pursuer) crossing = null;
     const duel = hunter && !trapped && !pressed && threat <= 1 && !crowded && pursuer;
     const counter = duel && hunterCut(me, world, speed, boostSpeed, omega, canBoost, duel);
-    const hook = duel && !counter && duel.dist / duel.v > state.lat + 0.42 &&
-      !(duel.boosting && Math.abs(angDiff(duel.ang, me.ang)) > 2.6 && duel.dist < 520);
+    const hook = duel && !counter && duel.dist > duel.r + bodyRadius(me) + duel.v * state.lat;
     if (counter || hook || crossing) state.flee = null;
-    if ((wrapped || pressed) && bigWrap) state.flee = { id: wrapE.id, until: now + CFG.fleeMs };
+    if ((wrapped || pressed) && bigWrap) state.flee = { id: wrapE.id, until: now + (hunter ? 250 : CFG.fleeMs) };
     else if (pursuer && !counter && !hook) state.flee = { id: pursuer.id, until: now + 200, pursuit: true };
     else if (!state.flee && !hunter) {
       // every recorded wrap began with a much bigger head coming our way while we fed: leave before it curls
@@ -1035,7 +1083,7 @@
       if (Math.cos(fleeE.ang - toward) < 0 && Math.cos(fleeE.wang - toward) < 0) fleeE = null;
     }
     if (!fleeE) state.flee = null;
-    else if (!state.flee.pursuit && fleeE.dist < CFG.fleeHoldRange) state.flee.until = Math.max(state.flee.until, now + 3000);
+    else if (!hunter && !state.flee.pursuit && fleeE.dist < CFG.fleeHoldRange) state.flee.until = Math.max(state.flee.until, now + 3000);
     // inside the hunter's curl "away from its body" points into the ring (live: fled into the far wall
     // while the way out was behind us): flee through the opening instead
     const fleeAng = !fleeE ? null : fleeE.id === trap.wrapId && trap.wrapFrac >= 0.25 ? trap.escape
@@ -1083,7 +1131,7 @@
     const calm = !trapped && !pressed && !bigNear && !fleeE && threat <= 1 && now - state.lastDangerT > CFG.attackCooldown * 1000;
     let attack = null, cutPlan = null;
     if (hunter && !trapped && !pressed && threat <= 1) {
-      cutPlan = counter || crossing || (calm && !pursuer && hunterCut(me, world, speed, boostSpeed, omega, canBoost));
+      cutPlan = counter || crossing || (!pursuer && hunterCut(me, world, speed, boostSpeed, omega, canBoost));
     }
     const nearbyTarget = hunter && world.heads.some(h => h.dist < 950);
     const canForage = !cutPlan && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
@@ -1104,12 +1152,13 @@
         // Pass off the incoming head's shoulder and face back into the fight.
         const bearing = Math.atan2(duel.y - me.yy, duel.x - me.xx);
         const side = angDiff(bearing, me.ang) > 0 ? -1 : 1;
-        const b = angNorm(bearing + side * Math.asin(Math.min(0.95, (duel.r + bodyRadius(me) + 125) / duel.dist)));
+        const b = angNorm(bearing + side * Math.asin(Math.min(0.95, (duel.r + bodyRadius(me) + 30 + duel.v * state.lat * 0.35) / duel.dist)));
         attack = { kind: 'counter', id: duel.id, b, w: CFG.attackW, boost: false,
           x: me.xx + Math.cos(b) * duel.dist, y: me.yy + Math.sin(b) * duel.dist };
         state.encircle = null;
-      } else if (calm && !crowded && !goal) {
-        const enc = encircleTarget(me, world);
+      } else if (!crowded && !goal && (calm || (!trapped && !pressed && !fleeE && threat <= 1 && nearbyTarget))) {
+        if (closeRival) state.encircle = null;
+        const enc = !closeRival && encircleTarget(me, world);
         attack = enc ? { ...enc, kind: 'encircle', w: CFG.encircleW } : flankTarget(me, world, trap);
       } else state.encircle = null;
     } else if (chaser) {
@@ -1132,7 +1181,11 @@
       if (attack && crowd <= 1) world.ignoreRiskId = attack.id;
     }
 
-    if (cutPlan && !crossing && cutPlan.boosted) {
+    if (hunter && canBoost && !refuel && !cutPlan && attack && (attack.kind === 'pursue' || hook)) {
+      cutPlan = shoulderRun(me, world, attack, boostSpeed, omega);
+      if (cutPlan) attack = cutPlan.attack;
+    }
+    if (cutPlan && !crossing && cutPlan.boosted && cutPlan.attack.crossTime != null) {
       const h = world.heads.find(e => e.id === cutPlan.attack.id);
       const side = (me.yy - h.y) * Math.cos(h.wang) - (me.xx - h.x) * Math.sin(h.wang);
       state.crossing = { cand: cutPlan.cand, attack: cutPlan.attack, boosted: cutPlan.boosted,
@@ -1163,7 +1216,14 @@
     const cands = [];
     for (let i = 0; i < CFG.candidates; i++) cands.push({ target: angNorm(me.ang + (i / CFG.candidates) * TAU - Math.PI) });
     cands.push({ spin: 1 }, { spin: -1 });
-    if (attack && attack.b !== null) cands.push({ target: attack.b });
+    if (attack && attack.b !== null) {
+      cands.push({ target: attack.b });
+      // Only the chosen rival gets the close-pass margin. Try both sides
+      // of its shoulder, keeping the normal margins for every other snake.
+      if (hunter && !cutPlan && (hook || attack.kind === 'pursue')) {
+        for (let i = -6; i <= 6; i++) cands.push({ target: angNorm(attack.b + i * 0.075), duelId: attack.id });
+      }
+    }
     if (goal) cands.push({ target: goal.b });
     if (trapped) cands.push({ target: trap.escape });
     if (state.lastTarget !== null) cands.push({ target: state.lastTarget });
@@ -1192,7 +1252,7 @@
       const food = hunter ? 0 : (FG.m ? sim.food * CFG.pathFoodW : foodScore(me, world, dir, turnR) * CFG.foodLocalW) * foodMul;
       const open = clamp(sim.minGap / 250, 0, 1);
       let att = 0;
-      if (attack && sim.minGap > CFG.attackGap) {
+      if (attack && sim.minGap > (hunter ? 3 : CFG.attackGap)) {
         if (!spin && attack.b !== null) att = attack.w * gauss(angDiff(dir, attack.b), 0.22);
         else if (spin && attack.kind === 'counter' && spin === attack.spin) att = attack.w * 0.7;
       }
@@ -1351,7 +1411,7 @@
     // Two-stage search: swerve A then B for tight situations
     // A two-stage route scores the second heading, but only sends the first.
     // Don't keep delaying a clear counter-turn by another 400 ms every tick.
-    const directTurn = hook && bestStrict && !bestStrict.cand.spin &&
+    const directTurn = hunter && attack && bestStrict && !bestStrict.cand.spin &&
       Math.abs(angDiff(bestStrict.dir, attack.b)) < 0.4 && bestStrict.sim.minGap > CFG.attackGap;
     const tight = !cutPlan && !directTurn && !breakout && !shield &&
       (!bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
@@ -1679,7 +1739,7 @@
   function drawHud() {
     const s = window.slither;
     hudText.textContent = [
-      `SLITHER BOT 5.4.2 · ${CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.5.0 · ${CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
@@ -1816,5 +1876,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.4.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.5.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
