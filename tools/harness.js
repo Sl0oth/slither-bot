@@ -600,6 +600,17 @@ for (const kills of [0, 20]) {
   }), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.sim.tHit >= 1 &&
     d.choice.cand.spin === 1); // The other turn meets the incoming head.
 }
+for (const short of [true, false]) {
+  scenario('hunter: a medium coil needs a full turn of usable body, shortened ' + short, () => {
+    const me = snake(1, G, G, 1.438, 65, { wang: 1.424, sc: 1.65, sp: 8.22, scang: 0.762 });
+    if (short) for (const pt of me.pts.slice(0, 40)) pt.dying = true;
+    return { me, enemies: [
+      snake(2, G + 175, G + 157, 3.559, 4, { sc: 1.019, sp: 11.33, scang: 0.995 }),
+      snake(3, G - 128, G - 77, 2.626, 4, { sc: 1.019, sp: 14, scang: 0.995 }),
+    ], foods: [] };
+  }, d => short ? bot.state.mode !== 'shield' :
+    bot.state.mode === 'shield' && d.choice.cand.spin === 1 && !bot.state.boosting);
+}
 growthScenario('growth: when two flankers close in only one needs to be boosting', () => ({
   me: snake(1, G, G, 1.438, 96, { wang: 1.424, sc: 1.887, sp: 8.22, scang: 0.762, kill_count: 20 }),
   enemies: [

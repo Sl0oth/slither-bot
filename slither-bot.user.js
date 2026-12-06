@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.0
+// @version      5.9.1
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -242,6 +242,17 @@
   const gauss = (off, sd) => Math.exp(-(off * off) / (2 * sd * sd));
   const bodyRadius = (s) => 14.5 * (s.sc || 1) + 1;
   const turnRate = (s) => CFG.turnPerSec * (s.scang || 0.9) * (s.spang || 1);
+
+  function trailLength(me) {
+    let length = 0, prev = me;
+    for (let i = me.pts.length - 1; i >= 0; i--) {
+      const p = me.pts[i];
+      if (p.dying) continue;
+      length += Math.hypot(p.xx - prev.xx, p.yy - prev.yy);
+      prev = p;
+    }
+    return length;
+  }
 
   function scoreOf(s) {
     try { return Math.floor(15 * (window.fpsls[s.sct] + s.fam / window.fmlts[s.sct] - 1) - 5); }
@@ -884,13 +895,7 @@
     const dt = CFG.simDt, steps = Math.round(curHorizon / dt);
     if (cutTrace.length < 2 * (steps + 1)) cutTrace = new Float64Array(2 * (steps + 1));
     cutTrace[0] = me.xx; cutTrace[1] = me.yy;
-    let bodyLength = 0, last = me;
-    for (let i = me.pts.length - 1; i >= 0; i--) {
-      const p = me.pts[i];
-      if (p.dying) continue;
-      bodyLength += Math.hypot(p.xx - last.xx, p.yy - last.yy);
-      last = p;
-    }
+    const bodyLength = trailLength(me);
     for (const h of world.heads) {
       if (h.dist > 1000 || (challenger && h !== challenger)) continue;
       const contact = h.r + bodyRadius(me);
@@ -1532,17 +1537,25 @@
     // coilMinK: live, the first three shields were all against x0.03-0.11 snakes at normal speed; we spun 4 s as a
     // predictable target and ran into them (B 1724, 1819, 2349). Snakes that tiny are no flanking threat
     let shield = null;
-    // Grow normally steers around groups. When several small boosters
-    // close in, a tight turn can put our own body between us and them.
-    const swarm = CFG === growth && myLen >= CFG.coilLen && crowd > 1 && (!bestStrict || threat || state.shieldSide) &&
+    // A medium snake can already turn back behind its body. Check the
+    // actual trail against a full turn at cruise speed before relying
+    // on it to block a small booster. A timed crossing still wins.
+    let canCoil = myLen >= CFG.coilLen;
+    if (hunter && !canCoil && !cutPlan && myLen >= 28 && crowd &&
+        world.heads.some(h => h.boosting && h.dist < 650 && h.len < myLen * 0.32)) {
+      const cruise = (me.ssp || 5.39 + 0.4 * (me.sc || 1)) * CFG.unitsPerSp;
+      const need = cruise * (TAU / omega + state.lat) + 2 * bodyRadius(me);
+      canCoil = trailLength(me) >= need;
+    }
+    const swarm = (hunter || CFG === growth) && canCoil && crowd > 1 && (!bestStrict || threat || state.shieldSide) &&
       world.heads.filter(h => h.dist < CFG.crowdRadius && h.len < myLen * 0.32).length > 1;
     // Once two flankers are present, one can coast as the other turns
     // in. Use the same size limit for starting and maintaining the turn.
     const ramRatio = swarm ? 0.32 : CFG.ramShieldRatio;
-    const ramShield = (hunter || swarm) && myLen >= CFG.coilLen && world.heads.some(h =>
+    const ramShield = (hunter || swarm) && canCoil && world.heads.some(h =>
       h.boosting && h.dist < 650 && h.len < myLen * ramRatio);
     const shieldRatio = ramShield ? ramRatio : CFG.coilSmall;
-    if (!cutPlan && (!hook || (ramShield && crowd > 1)) && shieldRatio > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
+    if (!cutPlan && (!hook || (ramShield && crowd > 1)) && shieldRatio > 0 && canCoil && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
       let pest = null;
       for (const h of world.heads) {
         if (h.dist > CFG.crowdRadius) continue;
@@ -2052,7 +2065,7 @@
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
     hudText.textContent = [
-      `SLITHER BOT 5.9.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.1 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
@@ -2211,5 +2224,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.1 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
