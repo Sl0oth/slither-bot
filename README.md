@@ -13,6 +13,10 @@ When a snake charges, Hunter tries to turn into the attack and cut across its he
 
 A cutoff takes priority over food. Hunter collects uncontested groups of at least three large pellets from any dead snake, plus small leftovers from its own kills. At 4 segments it can refuel on ordinary food up to 6. Press **A** to switch off hunting and return to feeding.
 
+### Single-life challenge
+
+The HUD tracks the largest kill count reported by Slither.io in a single life. At 20 kills, Hunter switches to **Grow** immediately. Grow scores food along the entire projected path and keeps defensive counters enabled. It stays active across respawns and keeps tracking the highest length beyond 20,000. The record is saved in this browser on the game origin under `slitherBot.challenge.v1`.
+
 ## Live updates in Tampermonkey
 
 On a paired Mac, save changes to `slither-bot.user.js`. The local updater runs the decision tests against that exact file and publishes it only if they pass. The running Slither.io tab picks up changes automatically. The HUD shows the build ID and the number of swaps since the page loaded. Controls, life statistics and kill counts carry over. The new bot recalculates routes immediately.

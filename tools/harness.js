@@ -582,6 +582,32 @@ dropTest(true, true);
 dropTest(false, false);
 dropTest(true, false);
 
+// Check the phase transition against individual lives, never the session sum.
+{
+  fresh();
+  const st = bot.state;
+  const first = snake(1, G, G, 0, 50, { kill_count: 12 });
+  setWorld(first, [], []);
+  step();
+  global.playing = false;
+  step();
+  const second = snake(2, G, G, 0, 50, { kill_count: 8 });
+  setWorld(second, [], pile(G + 350, G, 30, 5));
+  step();
+  results.push({ name: 'challenge: separate lives do not count toward 20',
+    ok: !st.record.twenty && st.record.kills === 12 && st.record.last.kills === 12 && !st.debug.goal });
+  second.kill_count = 20;
+  step();
+  results.push({ name: 'challenge: 20 in one life switches to growth immediately',
+    ok: st.record.twenty?.life === st.lifeId && st.record.kills === 20 && !!st.debug.goal });
+  global.playing = false;
+  step();
+  setWorld(snake(3, G, G, 0, 50), [], pile(G, G - 350, 30, 5));
+  step();
+  results.push({ name: 'challenge: growth remains active after respawning',
+    ok: st.lastKills === 0 && st.record.kills === 20 && !!st.debug.goal });
+}
+
 console.table(results);
 const fails = results.filter((r) => !r.ok).length;
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');

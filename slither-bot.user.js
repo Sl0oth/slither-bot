@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.5.0
+// @version      5.6.0
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -33,7 +33,7 @@
   let previous = window.__slitherBot;
 
   // ---------------------------------------------------------------- settings
-  const CFG = {
+  const settings = {
     candidates: 128,       // steer-to-angle manoeuvres per frame
     simDt: 0.05,
     horizon: 1.8,          // base look-ahead (s); grows with size
@@ -137,8 +137,20 @@
                            // margin is risk. false = margin is a wall
   };
 
+  // Use the survival settings from recorded arm B while hunting. Switch to
+  // scoring the whole food path once the server credits 20 kills in one life.
+  const endurance = Object.assign(Object.create(settings), {
+    tailGone: true, startSoft: true, evadeSoft: true, softBoostHead: true,
+    edgeRayBuf: 700, tieKeepW: 2, wrapBoost: 1, pacerBoost: 1,
+  });
+  const growth = Object.assign(Object.create(endurance), {
+    hunter: false, pathFoodW: 1, predatorK: 1.3, bigNearR: 900,
+    encircleLenW: 4, encircleMaxMs: 8000, encircleCooldownMs: 30000,
+  });
+  let CFG = settings;
   const state = {
     enabled: true, overlay: true, attack: true, boost: true, respawn: true,
+    record: { kills: 0, length: 0, lives: 0 }, lifePeak: 0, lifeId: 0,
     swaps: previous?.running ? (previous.state.swaps || 0) + 1 : 0,
     lastTarget: null, boosting: false, mode: 'idle',
     encircle: null, coilSide: 0, shieldSide: 0, trap: null, trapFrame: 0, breakDir: null,
@@ -149,14 +161,57 @@
     diedAt: 0, lastRespawnTry: 0, fps: 0, frames: 0, fpsT: performance.now(), tier: '-', lastGoal: null, flee: null,
   };
   try { state.best = +localStorage.getItem('slitherBot.best') || 0; } catch (e) {}
+  try {
+    const saved = JSON.parse(localStorage.getItem('slitherBot.challenge.v1'));
+    if (saved && Number.isInteger(saved.kills) && Number.isInteger(saved.length)) state.record = saved;
+  } catch (e) {}
   // Carry the player's session across a hot swap, but recompute all geometry
   // and attack plans from the current game frame with the new code.
   if (previous?.state) {
     for (const key of ['enabled', 'overlay', 'attack', 'boost', 'respawn', 'wasPlaying',
       'best', 'lastScore', 'lastKills', 'killsTotal', 'deaths', 'lives', 'lifeSum',
-      'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled']) {
+      'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled', 'record', 'lifePeak', 'lifeId', 'player']) {
       if (key in previous.state) state[key] = previous.state[key];
     }
+  }
+
+  function saveRecord() {
+    try { localStorage.setItem('slitherBot.challenge.v1', JSON.stringify(state.record)); } catch (e) {}
+  }
+
+  function updateRecord(kills, length, now) {
+    const r = state.record;
+    if (!state.lifeId) state.lifeId = Date.now() - Math.round(now - state.spawnT);
+    if (Number.isFinite(length)) state.lifePeak = Math.max(state.lifePeak, length);
+    // Always compare the live server counter directly. Session totals never
+    // qualify, including when a hot swap happens in the middle of a life.
+    let changed = false;
+    if (kills > r.kills) {
+      r.kills = kills;
+      r.killLife = state.lifeId;
+      r.atKills = length;
+      if (!r.twenty && kills >= 20) r.twenty = { life: state.lifeId, at: Date.now(), length, kills };
+      changed = true;
+    }
+    if (r.twenty && length > r.length) {
+      const old = r.length;
+      r.length = length;
+      r.lengthLife = state.lifeId;
+      r.atLength = kills;
+      if (!r.twentyK && length >= 20000) r.twentyK = { life: state.lifeId, at: Date.now(), length, kills };
+      changed ||= Math.floor(old / 50) !== Math.floor(length / 50);
+    }
+    if (changed) saveRecord();
+  }
+
+  function finishRecord(now) {
+    const r = state.record, last = state.snaps.at(-1);
+    r.lives++;
+    r.last = { id: state.lifeId, kills: state.lastKills, peak: state.lifePeak,
+      sec: Math.round((now - state.spawnT) / 1000), mode: last?.mode, gap: last?.bodyGap,
+      near: last?.nearest, crowd: last?.crowd, trap: last?.trap, edge: last?.edge };
+    state.lifeId = 0; state.lifePeak = 0; state.player = null;
+    saveRecord();
   }
 
   let curHorizon = CFG.horizon;
@@ -989,6 +1044,7 @@
   // ---------------------------------------------------------------- decision
   function decide(me) {
     const myLen = me.sct || me.pts.length;
+    CFG = settings.hunter && state.attack ? (state.record.twenty ? growth : endurance) : settings;
     const hunter = CFG.hunter && state.attack;
     // Using the same threshold for both transitions aborted a chase as soon
     // as the first segment burned off on the live server.
@@ -1169,7 +1225,7 @@
         b: icp ? icp.b : null, x: icp ? icp.x : chaser.h.x, y: icp ? icp.y : chaser.h.y,
       };
       world.ignoreRiskId = chaser.h.id;
-    } else if (!calm || !state.attack) state.encircle = null;
+    } else if (!calm || !state.attack || CFG === growth) state.encircle = null;
     else {
       const enc = encircleTarget(me, world);
       // weight by what the kill drops (live: 136s of circling small snakes for 1 kill lost to plain feeding)
@@ -1738,12 +1794,17 @@
 
   function drawHud() {
     const s = window.slither;
+    const r = state.record, last = r.last;
     hudText.textContent = [
-      `SLITHER BOT 5.5.0 · ${CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.6.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
-      `best    ${state.best}   total kills ${state.killsTotal}`,
+      `record  ${r.kills} kills in one life   best ${state.best}`,
+      `run     ${r.lives + 1}   peak ${state.lifePeak}   ${state.wasPlaying ? Math.floor((performance.now() - state.spawnT) / 1000) : 0}s`,
+      ...(r.twenty ? [`growth  ${r.length}   kills at peak ${r.atLength}`] : []),
+      ...(last ? [`last    ${last.kills} kills   ${last.peak}   ${last.sec}s   ${last.mode}`,
+        `danger  gap ${last.gap}  head ${last.near}  crowd ${last.crowd}  ring ${last.trap}`] : []),
       `deaths  ${state.deaths}   avg life ${state.lives ? Math.round(state.lifeSum / state.lives) + 's' : '-'}`,
       `think   ${state.decideMs.toFixed(1)}ms  lag ${Math.round(state.lat * 1000)}ms  fps ${state.fps}`,
       ...(state.liveBuild ? [`build   ${state.liveBuild.slice(0, 8)}   swaps ${state.swaps}`] : []),
@@ -1816,7 +1877,12 @@
       guardMouse();
       const me = window.slither;
       if (window.playing && me && me.pts && !(me.dead_amt > 0)) {
+        if (state.wasPlaying && state.player && state.player !== me && state.player.id !== me.id) {
+          finishRecord(now);
+          state.wasPlaying = false; state.snaps = []; state.crossing = null; state.flee = null;
+        }
         if (!state.wasPlaying) { state.spawnT = now; state.lastKills = 0; }
+        state.player = me;
         // self-heal: a send timestamp from the future would block the game's steering sends
         if (window.timeObj && window.last_e_mtm > window.timeObj.now() + 1000) window.last_e_mtm = 0;
         state.wasPlaying = true;
@@ -1824,6 +1890,7 @@
         if (kc > state.lastKills) { state.killAt = now; state.killsTotal += kc - state.lastKills; state.lastKills = kc; }
         measureLag(me);
         state.lastScore = scoreOf(me);
+        updateRecord(kc, state.lastScore, now);
         if (state.lastScore > state.best) {
           state.best = state.lastScore;
           try { localStorage.setItem('slitherBot.best', String(state.best)); } catch (e) {}
@@ -1837,6 +1904,7 @@
         }
       } else {
         if (state.wasPlaying) {
+          finishRecord(now);
           const life = (now - state.spawnT) / 1000;
           state.lives++; state.lifeSum += life;
           if (state.snaps.length) {
@@ -1860,7 +1928,7 @@
     }
   }
   window.__slitherBot = {
-    state, CFG,
+    state, CFG: settings,
     get running() { return alive; },
     destroy() {
       if (!alive) return;
@@ -1876,5 +1944,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.5.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.6.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
