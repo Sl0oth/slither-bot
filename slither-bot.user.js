@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.2
+// @version      5.9.3
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1204,8 +1204,13 @@
     // before it closes. Fight across the open side while it stays wide.
     const openCharge = pursuer && trap.openGap > Math.PI && trap.coverage < 0.625 &&
       trap.wrapFrac < 0.42 && !sweeping && crowd <= 2;
-    const openDuel = hunter && !boxed && !closingRing && (pursuer || crossing || closeRival || outsideBend) &&
-      threat <= 1 && !crowded && (!curving || outsideBend || openCharge) && trap.openGap > CFG.trapArc &&
+    // A distant curl can fill the far rays, even while we can reach
+    // most of the nearby field before the head gets there. Keep closing
+    // on the rival as long as the near exit spans more than half a turn.
+    const openApproach = hunter && !sweeping && crowd <= 2 && trap.openGap >= 3.6 &&
+      trap.coverage < 0.625 && trap.wrapFrac < 0.48 && world.heads.some(h => h.dist < 950);
+    const openDuel = hunter && !boxed && !closingRing && (pursuer || crossing || closeRival || outsideBend || openApproach) &&
+      threat <= 1 && !crowded && (!curving || outsideBend || openCharge || openApproach) && trap.openGap > CFG.trapArc &&
       world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) > CFG.trapNear;
     const wrapped = !openDuel && (closingRing || trap.wrapping ||
       (trap.wrapFrac >= 0.5 && !!wrapE && wrapE.len >= myLen * 0.5 && (curving || trap.wrapFrac >= 0.6)) ||
@@ -1242,7 +1247,7 @@
         if (!charger || h.dist < charger.dist) charger = h;
       }
     }
-    if (counter || hook || crossing) state.flee = null;
+    if (counter || hook || crossing || openDuel) state.flee = null;
     if ((wrapped || pressed) && bigWrap) state.flee = { id: wrapE.id, until: now + (hunter ? 250 : CFG.fleeMs) };
     else if (charger) state.flee = { id: charger.id, until: now + 900, pursuit: true };
     else if (pursuer && !counter && !hook && !crossing) state.flee = { id: pursuer.id, until: now + 200, pursuit: true };
@@ -1697,7 +1702,8 @@
     // A two-stage route scores the second heading, but only sends the first.
     // Don't keep delaying a clear counter-turn by another 400 ms every tick.
     const directTurn = hunter && attack && bestStrict && !bestStrict.cand.spin &&
-      Math.abs(angDiff(bestStrict.dir, attack.b)) < 0.4 && bestStrict.sim.minGap > CFG.attackGap;
+      Math.abs(angDiff(bestStrict.dir, attack.b)) < 0.4 &&
+      (bestStrict.sim.minGap > CFG.attackGap || (openApproach && safeCrossing(bestStrict.sim)));
     const tight = !cutPlan && !directTurn && !breakout && !shield &&
       (!bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
     state.deep = false;
@@ -1842,6 +1848,10 @@
     actions.radius = Math.round(world.edgeR);
     state.snap = { t: now, len: scoreOf(me), mode, boost, crowd, threat, trap: +trap.coverage.toFixed(2), wrap: +trap.wrapFrac.toFixed(2),
       bend: wrapE ? +wrapE.bend.toFixed(1) : 0, trapped, pressed, flee: !!fleeE,
+      retreat: mode === 'retreat' ? {
+        reason: trapped ? 'ring' : pressed ? 'pressure' : pursuer || charger ? 'rush' : 'reset',
+        range: Math.round(fleeE.dist), opening: Math.round(trap.openGap * 180 / Math.PI),
+      } : null,
       safe: !!bestSafe, deep: state.deep, nearest: Math.round(nearest), ratio,
       bodyGap: Math.round(world.grid.gap(me.xx, me.yy, bodyRadius(me), 0)),
       edge: Math.round(world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy)) };
@@ -2069,9 +2079,11 @@
       document.title = state.enabled && document.hidden ?
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
     }
+    const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.9.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.3 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
+      ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
       ] : []),
@@ -2229,5 +2241,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.3 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

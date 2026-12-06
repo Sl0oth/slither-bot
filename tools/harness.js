@@ -635,6 +635,16 @@ for (const side of [-1, 1]) {
 // approach together so a sign error in the bend test fails on one side.
 for (const side of [-1, 1]) {
   const arc = pts => pts.map(([x, y]) => ({ xx: G + x, yy: G + side * y }));
+  scenario('hunter: reengage across the open half of a distant curl, side ' + side, () => ({
+    me: snake(1, G, G, 0.293 * side, 27, { wang: 0.319 * side, sc: 1.236, sp: 5.83 }),
+    enemies: [snake(2, G - 575, G - 20 * side, 0.147 * side, 61, {
+      sp: 6, sc: 1.557, pts: arc([[135,-581],[82,-655],[17,-717],[-60,-762],[-146,-785],[-236,-785],
+        [-327,-765],[-415,-732],[-494,-686],[-558,-621],[-601,-539],[-627,-448],[-639,-353],
+        [-641,-258],[-641,-157],[-596,-23]]),
+    })], foods: pile(G + 250, G, 30, 15),
+  }), d => !bot.state.snap.flee && !d.goal && d.attack?.id === 2 && d.choice.safe &&
+    d.attack.kind === 'pursue' && Math.cos(ang()) < -0.8,
+  () => { bot.state.flee = { id: 2, until: performance.now() + 250 }; });
   scenario('hunter: face an incoming curved trail with an open counter, side ' + side, () => ({
     me: snake(1, G, G, -0.016 * side, 28, { wang: 1.374 * side, sc: 1.245, sp: 5.83 }),
     enemies: [snake(2, G - 502, G + side * 104, 0.128 * side, 61, {
