@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.0
+// @version      5.8.1
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1969,19 +1969,19 @@
     const s = window.slither;
     const r = state.record, last = r.last;
     hudText.textContent = [
-      `SLITHER BOT 5.8.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.8.1 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
       `record  ${r.kills} kills in one life   best ${state.best}`,
       `run     ${r.lives + 1}   peak ${state.lifePeak}   ${state.wasPlaying ? Math.floor((performance.now() - state.spawnT) / 1000) : 0}s`,
       ...(r.twenty ? [`twenty  run ${r.twenty.run}   length ${r.twenty.length}`,
-        `growth  ${r.length}   run ${r.lengthRun}   kills at peak ${r.atLength}`] : []),
+        `length  best since 20 kills ${r.length}   run ${r.lengthRun}`] : []),
       ...(last ? [`last    ${last.kills} kills   ${last.peak}   ${last.sec}s   ${last.mode}`,
         `danger  gap ${last.gap}  head ${last.near}  crowd ${last.crowd}  ring ${last.trap}  edge ${last.edge}`] : []),
       ...(last?.approach?.length ? [`before  ${last.approach.map(s => s.mode + (s.boost ? '+' : '') + ' ×' + s.ratio + ' /' + s.ring).join(' → ')}`] : []),
       ...(last?.corner ? [`entry   ${last.corner}`] : []),
-      ...(r.history?.length ? [`recent  ${r.history.slice(-5).map(s => s.kills + 'k/' + s.peak).join('  ')}`] : []),
+      ...(r.history?.length ? [`recent  ${r.history.slice(-4).map(s => s.kills + ' kills/' + s.peak).join('  ')}`] : []),
       `deaths  ${state.deaths}   avg life ${state.lives ? Math.round(state.lifeSum / state.lives) + 's' : '-'}`,
       `think   ${state.decideMs.toFixed(1)}ms  lag ${Math.round(state.lat * 1000)}ms  fps ${state.fps}`,
       ...(state.liveBuild ? [`build   ${state.liveBuild.slice(0, 8)}   swaps ${state.swaps}`] : []),
@@ -2125,5 +2125,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.1 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
