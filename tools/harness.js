@@ -681,9 +681,42 @@ scenario('hunter: turn back for a slow pursuer', () => hunterScene(150, [
 scenario('hunter: cross close enough to leave less than a third of a second', () => hunterScene(50, [
   snake(2, G + 380, G - 300, Math.PI / 2, 60),
 ]), d => bot.state.mode === 'cutoff' && d.attack.lead > 0 && d.attack.lead < 1 / 3 && d.choice.safe);
+// Same crossing at two entry speeds. A snake already sprinting reaches
+// this lane too early. A fresh start still has to accelerate into it.
+for (const sp of [5.78, 13.5]) {
+  scenario('hunter: time the same pass from entry speed ' + sp, () => ({
+    me: snake(1, G, G, 0, 50, { sp }),
+    enemies: [snake(2, G + 380, G - 500, Math.PI / 2, 60)], foods: [],
+  }), d => d.choice.safe && ang() < -0.3 && (sp > 10 ? d.attack?.kind === 'pursue' :
+    d.attack?.kind === 'cutoff' && d.attack.crossTime > 1.2 && d.attack.lead <= 0.32 && bot.state.boosting));
+}
 scenario('hunter: approach from the side if a cutoff would be too early', () => hunterScene(50, [
-  snake(2, G + 380, G - 500, Math.PI / 2, 60),
+  snake(2, G + 380, G - 650, Math.PI / 2, 60),
 ]), d => d.attack?.kind === 'pursue' && d.choice.safe && ang() < -0.3);
+{
+  const overlay = bot.state.overlay;
+  bot.state.overlay = true;
+  for (const sp of [5.78, 13.5]) {
+    fresh();
+    setWorld(snake(1, G, G, 0, 50, { sp }), [snake(2, G + 380, G - 300, Math.PI / 2, 60)], []);
+    step();
+    const { attack, choice } = bot.state.debug;
+    const [x, y] = choice.sim.path[6];
+    const distance = Math.hypot(x - G, y - G);
+    results.push({ name: 'hunter: first 300 ms of a boost from speed ' + sp,
+      ok: attack.kind === 'cutoff' && bot.state.boosting && (sp > 10 ? distance > 120 : distance > 50 && distance < 75) });
+  }
+  bot.state.overlay = overlay;
+}
+// Recorded at 1724. The smaller snake was still turning and accelerated
+// across the original long cut. Stay on its flank until it commits.
+scenario('hunter: keep pressure on a turning booster without overshooting', () => ({
+  me: snake(1, G, G, 4.957, 89, { wang: 0.736, sp: 6.11, sc: 1.821, scang: 0.778 }),
+  enemies: [snake(2, G + 7, G + 213, 0.455, 10, { wang: 6.013, sp: 6.22, sc: 1.075, scang: 0.978,
+    pts: [[180,44],[169,63],[154,79],[135,92],[113,102],[86,111],[58,128],[22,139],[-5,171],[5,212]]
+      .map(([x, y]) => ({ xx: G + x, yy: G + y })),
+  })], foods: [],
+}), d => d.attack?.id === 2 && d.choice.safe && bot.state.mode === 'pursue' && !bot.state.boosting);
 
 scenario('hunter: collect an existing pile without witnessing the kill', () => ({
   ...hunterScene(60), foods: pile(G + 510, G + 30, 8, 13.6),
