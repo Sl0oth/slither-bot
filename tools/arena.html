@@ -31,6 +31,8 @@ function spawnRival() {
   const x = me.xx+Math.cos(a)*d, y = me.yy+Math.sin(a)*d;
   if (Math.hypot(x-center,y-center) > radius-550) return;
   const rival = snake(x,y,a+Math.PI/2,6+Math.floor(random()*70),colors[1+nextId%5]);
+  if (window.slithers.some(s => hits(s,rival) || hits(rival,s))) return;
+  rival.course = rival.ang;
   window.slithers.push(rival);
 }
 function start() {
@@ -70,9 +72,14 @@ function update(dt) {
     e.age += dt;
     const distance = Math.hypot(me.xx-e.xx,me.yy-e.yy);
     const chasing = e.id%5 === 0 && distance < 850 && e.age%9 < 3;
-    if (Math.hypot(e.xx-center,e.yy-center) > radius-350) e.wang = Math.atan2(center-e.yy,center-e.xx);
+    if (Math.hypot(e.xx-center,e.yy-center) > radius-350) {
+      e.course = Math.atan2(center-e.yy,center-e.xx);
+      e.wang = e.course;
+    }
     else if (chasing) e.wang = Math.atan2(me.yy-e.yy,me.xx-e.xx);
-    else e.wang = e.ang + 0.12*Math.sin(e.age*0.7+e.id);
+    // A small offset from the *current* angle every frame made rivals spin
+    // at maximum turn rate. Weave around a stable course instead.
+    else e.wang = e.course + 0.35*Math.sin(e.age*0.7+e.id);
     move(e,dt,chasing);
   }
   const dead = new Set();

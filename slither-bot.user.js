@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.1.0
+// @version      5.1.1
 // @description  Hunts for cutoffs, retreats from pursuit and collects safe kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -55,6 +55,8 @@
     boostSp: 13.5,
     minBoostLen: 10,
     hunter: true,
+    crossingLead: 0.85,   // seconds ahead of the earliest intercept, leaving room for a lunge
+    ramShieldRatio: 0.18, // turn away into a tight coil against tiny boosting attackers
     boostReserve: 18,      // collect food below this length and save remaining boost for escape
     huntLen: 12,
     cutoffMaxTurn: 2.6,
@@ -747,7 +749,7 @@
         const turn = Math.abs(angDiff(Math.atan2(py - me.yy, px - me.xx), me.ang));
         const our = Math.hypot(px - me.xx, py - me.yy) / sp + turn / omega + state.lat;
         if (our + (e.boosting ? 0.6 : 0.35) < t && turn < maxTurn) {
-          const [ax, ay] = at(t + 0.25);
+          const [ax, ay] = at(t + (CFG.hunter ? CFG.crossingLead : 0.25));
           const value = (10 + e.len * 1.5) / (1 + e.dist / 400) / (1 + turn);
           if (!best || value > best.value) best = { e, x: ax, y: ay, b: Math.atan2(ay - me.yy, ax - me.xx), value };
           break;
@@ -755,6 +757,10 @@
       }
     }
     return best;
+  }
+
+  function safeCrossing(sim) {
+    return sim.x !== undefined && !sim.soft && sim.minGap > CFG.attackGap && sim.risk <= 0.15;
   }
 
   // A crossing that only works at boost speed must be tested at that speed from
@@ -771,7 +777,7 @@
         if (!intercept || (boosted && Math.abs(angDiff(me.ang, intercept.b)) > 0.65)) continue;
         const cand = { target: intercept.b };
         const sim = simulate(me, world, cand, v, omega, state.overlay);
-        if (sim.tHit < curHorizon || sim.x === undefined || sim.soft || sim.minGap <= CFG.attackGap || sim.risk > 0.15) continue;
+        if (!safeCrossing(sim)) continue;
         const value = 1 / (1 + h.dist / 400 + sim.risk + (boosted ? 0.15 : 0));
         if (!best || value > best.value) best = {
           value, boosted, cand, sim, dir: intercept.b, safe: true,
@@ -781,6 +787,22 @@
       }
     }
     return best;
+  }
+
+  // When we move across a target's nose, even a straight-running snake ends up
+  // pointed at us. Keep the original heading through the crossing, but recheck
+  // every tick for a turn, acceleration, another snake, or a blocked exit.
+  function continueCut(me, world, boostSpeed, omega, mayBoost, now) {
+    const cut = state.crossing;
+    if (!cut || now > cut.until || !mayBoost) return null;
+    const h = world.heads.find(e => e.id === cut.attack.id);
+    if (!h || h.boosting || Math.abs(angDiff(h.wang, cut.course)) > 0.24 ||
+        Math.abs(angDiff(h.ang, cut.course)) > 0.35) return null;
+    const side = (me.yy - h.y) * Math.cos(cut.course) - (me.xx - h.x) * Math.sin(cut.course);
+    if (side * cut.side < -(h.r + bodyRadius(me) + 35)) return null;
+    const sim = simulate(me, world, cut.cand, boostSpeed, omega, state.overlay);
+    if (!safeCrossing(sim)) return null;
+    return { ...cut, sim, safe: true, dir: cut.cand.target };
   }
 
   // Approach alongside the projected path. Aiming straight at the head leaves no
@@ -798,7 +820,11 @@
       const distance = Math.hypot(x - me.xx, y - me.yy);
       const cost = distance + 120 * Math.abs(angDiff(b, me.ang)) +
         (rayAt(trap, b) < Math.min(distance, 700) - 60 ? 600 : 0);
-      if (!best || cost < best.cost) best = { kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW, boost: h.dist > 300 };
+      const leadOnRival = (me.xx - h.x) * ux + (me.yy - h.y) * uy;
+      if (!best || cost < best.cost) best = {
+        kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW,
+        boost: h.dist > 300 || leadOnRival < 100,
+      };
     }
     return best;
   }
@@ -866,10 +892,11 @@
     const canBoost = state.boost && myLen > CFG.minBoostLen;
 
     if (hunter) trackKillDrop(me, world, now);
+    const crossing = hunter && continueCut(me, world, boostSpeed, omega, canBoost && !refuel, now);
     let pursuer = null, pursuitTime = Infinity;
     let crowd = 0, threat = 0;
     for (const h of world.heads) {
-      if (hunter && h.dist < (h.boosting ? 850 : 525)) {
+      if (hunter && (!crossing || crossing.attack.id !== h.id) && h.dist < (h.boosting ? 850 : 525)) {
         const toward = Math.atan2(me.yy - h.y, me.xx - h.x);
         const t = h.dist / h.v;
         if (Math.abs(angDiff(h.wang, toward)) < 0.55 && Math.abs(angDiff(h.ang, toward)) < 0.85 && t < pursuitTime) {
@@ -976,7 +1003,7 @@
     if (!hunter && CFG.pathFoodW > 0) buildFoodGrid(me, world.foods, curHorizon * CFG.boostSp * CFG.unitsPerSp + 100);
     if (hunter) {
       if (calm && !crowded && !(goal && (refuel || collectDrop))) {
-        cutPlan = hunterCut(me, world, speed, boostSpeed, omega, canBoost && !refuel);
+        cutPlan = crossing || hunterCut(me, world, speed, boostSpeed, omega, canBoost && !refuel);
         if (cutPlan) attack = cutPlan.attack;
         else {
           const enc = encircleTarget(me, world);
@@ -1003,6 +1030,12 @@
       if (attack && crowd <= 1) world.ignoreRiskId = attack.id;
     }
 
+    if (cutPlan && !crossing && cutPlan.boosted) {
+      const h = world.heads.find(e => e.id === cutPlan.attack.id);
+      const side = (me.yy - h.y) * Math.cos(h.wang) - (me.xx - h.x) * Math.sin(h.wang);
+      state.crossing = { cand: cutPlan.cand, attack: cutPlan.attack, boosted: cutPlan.boosted,
+        course: h.wang, side: Math.sign(side), until: now + 1800 };
+    } else if (!crossing || !cutPlan) state.crossing = null;
     state.lastGoal = goal;
     world.goalX = goal ? goal.x : 1e9; world.goalY = goal ? goal.y : 1e9;
     const goalReach = goal ? Math.min(goal.d, speed * curHorizon) : 1;
@@ -1119,17 +1152,21 @@
     // coilMinK: live, the first three shields were all against x0.03-0.11 snakes at normal speed; we spun 4 s as a
     // predictable target and ran into them (B 1724, 1819, 2349). Snakes that tiny are no flanking threat
     let shield = null;
-    if (CFG.coilSmall > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
+    const ramShield = hunter && myLen >= CFG.coilLen && world.heads.some(h =>
+      h.boosting && h.dist < 650 && h.len < myLen * CFG.ramShieldRatio);
+    const shieldRatio = ramShield ? CFG.ramShieldRatio : CFG.coilSmall;
+    if (shieldRatio > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
       let pest = null;
       for (const h of world.heads) {
         if (h.dist > CFG.crowdRadius) continue;
-        if (h.len >= myLen * CFG.coilSmall) { pest = null; break; }
-        if (h.dist < CFG.coilRange && h.len >= myLen * CFG.coilMinK && (!pest || h.dist < pest.dist)) pest = h;
+        if (h.len >= myLen * shieldRatio) { pest = null; break; }
+        const pressing = ramShield ? h.boosting && h.dist < 650 : h.dist < CFG.coilRange && h.len >= myLen * CFG.coilMinK;
+        if (pressing && (!pest || h.dist < pest.dist)) pest = h;
       }
       // a bigger body in the ring (its head far off) could close round the coil
       if (pest) for (const [id, n] of trap.byId) {
         const e = id === -1 ? null : world.enemies.find((q) => q.id === id);
-        if (e && n >= trap.hit.length / 8 && e.len >= myLen * CFG.coilSmall) { pest = null; break; }
+        if (e && n >= trap.hit.length / 8 && e.len >= myLen * shieldRatio) { pest = null; break; }
       }
       if (pest) {
         // keep the side we spin to (flipping sides cancels the turn: in the sim it went straight on and died);
@@ -1142,8 +1179,8 @@
         // (B 1724, 1819, 2349, 6987; in 6987 the pest was boosting head first into our coil when we left it)
         // a "closed" ring made of small snakes only (often one tiny booster's predicted path, 6987) is no reason to
         // stop either: spinning is what we'd do in a closed pocket anyway
-        const Lp = myLen * CFG.coilSmall;
-        const rSkip = state.shieldSide && Lp < 520 ? 14.5 * (1 + (Lp - 2) / 106) + 1 : 0;   // bodyRadius at that length
+        const Lp = myLen * shieldRatio;
+        const rSkip = !ramShield && state.shieldSide && Lp < 520 ? 14.5 * (1 + (Lp - 2) / 106) + 1 : 0;   // bodyRadius at that length
         const pref = state.shieldSide || (angDiff(Math.atan2(pest.y - me.yy, pest.x - me.xx), me.ang) > 0 ? -1 : 1);
         let alt = null;
         contactOnly(() => {
@@ -1309,7 +1346,10 @@
         // boost only to win a race, assuming we only get half the pile
         const foodWorthBoost = goal && goal.race && goal.d > 80 && goal.sum * 0.5 > CFG.boostFoodMin + boostCost;
 
-        if (mode === 'retreat' && fleeE.dist < 700 && near(choice.dir, fleeAng, 0.75) && aligned(choice.dir)) boost = true;
+        // At full boost our tail can clear a successful crossing before the rival
+        // gets there. Keep steering away, matching speed only when threatened.
+        const urgentRetreat = mode === 'retreat' && (fleeE.boosting || choice.sim.soft || choice.sim.minGap < 40);
+        if (urgentRetreat && fleeE.dist < 700 && near(choice.dir, fleeAng, 0.75) && aligned(choice.dir)) boost = true;
         else if ((mode === 'cutoff' || mode === 'counter' || (mode === 'pursue' && !refuel)) && attack.boost && aligned(attack.b)) boost = true;
         else if (mode === 'feast' && foodWorthBoost && near(me.ang, goal.b, jackpot ? 0.9 : 0.6)) boost = true;
         else if (pacer && CFG.pacerBoost > 1 && !choice.cand.spin) boost = true;   // vetoed below if boosting makes the plan riskier
@@ -1633,7 +1673,7 @@
             state.deathLog.push({ lifeSec: Math.round(life), before, last });
             if (state.deathLog.length > 30) state.deathLog.shift();
           }
-          state.killAt = null; state.lostVictim = null; state.drop = null;
+          state.killAt = null; state.lostVictim = null; state.drop = null; state.crossing = null;
           state.snaps = [];
           state.wasPlaying = false; state.deaths++; state.diedAt = now;
           state.boosting = false; state.lastTarget = null; state.encircle = null; state.lastGoal = null;

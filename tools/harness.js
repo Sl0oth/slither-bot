@@ -510,6 +510,30 @@ scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50,
   snake(2, G + 380, G - 500, Math.PI / 2, 200),
 ]), d => bot.state.mode === 'cutoff' && bot.state.boosting && d.choice.safe && !d.choice.sim.soft && !d.goal);
 
+// Enter the target's forward cone on an active cutoff. A real acceleration
+// on the next tick has to cancel the commitment immediately.
+{
+  const rival = (y) => snake(2, G + 380, G - y, Math.PI / 2, 60);
+  setWorld(snake(1, G, G, 0, 50), [rival(500)], []);
+  fresh(); step();
+  const heading = ang();
+  const target = rival(300);
+  setWorld(snake(1, G + 300, G, 0, 50, { sp: 13.5 }), [target], []);
+  step();
+  results.push({ name: 'hunter: finish a safe crossing as the target comes into line',
+    ok: bot.state.mode === 'cutoff' && bot.state.boosting && angAbs(ang() - heading) < 0.01 });
+  target.sp = 14;
+  step();
+  results.push({ name: 'hunter: abandon crossing when the target accelerates at us',
+    ok: bot.state.snap.flee && !bot.state.crossing && !bot.state.debug.attack });
+}
+scenario('hunter: turn away and shield against tiny rushers', () => hunterScene(150, [
+  snake(2, G + 470, G + 70, Math.PI, 7, { sp: 14 }),
+]), d => bot.state.mode === 'shield' && d.choice.cand.spin === -1 && !bot.state.boosting);
+scenario('hunter: keep moving away from a slow pursuer', () => hunterScene(150, [
+  snake(2, G - 470, G + 70, 0, 7),
+]), d => bot.state.mode === 'retreat' && !bot.state.boosting && !d.attack && Math.cos(ang()) > 0.5);
+
 function dropTest(contested, credited) {
   const me = snake(1, G, G, 0, 45);
   const victim = snake(2, G - 80, G + 20, Math.PI, 35);
