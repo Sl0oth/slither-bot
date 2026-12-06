@@ -398,7 +398,7 @@ withCfg({ ...armB, coilSmall: 0, softBoostHead: false }, () => sequence('B 2811:
     dirs.every((a) => angAbs(a - 0.33) > 0.8)));
 // 35. hidden page (live, morning of night 2): the steps we drive from the worker ran the game's redraw (~2 ms, most of
 // the step) and let it queue an animation frame each time. a hidden page never runs those: 531k piled up, all due in
-// one frame when the page shows again. drive it with no drawing and no queued frame, and put both globals back
+// one frame when the page shows again. keep the scoreboard fresh without a frame backlog, and restore both globals
 (() => {
   fresh();
   const tk = (global.__workers || [])[global.__workers.length - 1];
@@ -407,8 +407,8 @@ withCfg({ ...armB, coilSmall: 0, softBoostHead: false }, () => sequence('B 2811:
     oef() { global.__runs++; global.redraw(); if (!global.no_raf) global.raf(global.oef); } });
   skip(5000); // no animation frame for 5 s
   for (let i = 0; i < 5; i++) tk.onmessage();
-  const ok = global.__runs === 5 && global.__drawn === 0 && global.__rafQ === 0 && global.redraw === rd && global.no_raf === false;
-  results.push({ name: 'hidden: drive the game step without drawing or queuing frames', ok, mode: '-',
+  const ok = global.__runs === 5 && global.__drawn === 1 && global.__rafQ === 0 && global.redraw === rd && global.no_raf === false;
+  results.push({ name: 'hidden: refresh the scoreboard once without queuing frames', ok, mode: '-',
     tier: 'runs ' + global.__runs + ' drawn ' + global.__drawn + ' queued ' + global.__rafQ, boost: false, ms: '-', steer: 0 });
   delete global.oef;
 })();
@@ -505,6 +505,12 @@ for (const len of [5, 40, 140]) {
     enemies: [snake(2, G + 395, G + 110, 0, len)],
     foods: pile(G - 430, G - 250, 30, 15),
   }), d => !d.goal && d.attack?.id === 2 && d.choice.safe && bot.state.boosting && bot.state.mode === 'pursue');
+}
+for (const side of [-1, 1]) {
+  scenario('hunter: stay on a reachable flank over a distant drop, side ' + side, () => ({
+    ...hunterScene(30, [snake(2, G + 715, G + side * 150, side * 0.4, 60)]),
+    foods: pile(G - 460, G - side * 220, 30, 15),
+  }), d => !d.goal && d.attack?.id === 2 && d.choice.safe && bot.state.mode === 'pursue');
 }
 const pullingAway = () => snake(2, G + 360, G + 40, 0, 7, { sp: 14 });
 scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunterScene(30, [pullingAway()]),

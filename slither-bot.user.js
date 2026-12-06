@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.8.2
+// @version      5.8.4
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -126,7 +126,7 @@
     coilSafeT: 1.0,        //   (the spin must stay clear of contact this long, s)
     smallWrapK: 0,         // >0: wrapper under this x our length (and no 0.8x+ snake in the ring): breakout boosts
                            // only when normal speed can't get out. 0 = boost as for any ring
-    hiddenLite: true,      // driveHidden: skip the game's redraw and its rAF re-queue in the steps we drive
+    hiddenLite: true,      // keep the scoreboard fresh without queuing frames in the background
     driveHidden: true,     // hidden page (no animation frames): step the game's own frame function from our worker
                            // ticker. live: without it snakes only moved when a packet landed (frozen, then jumps)
                            // and the bot steered on stale positions all night
@@ -1287,6 +1287,10 @@
     let goal = null;
     if (hunter && !sweeping && canForage && world.foods.length) {
       goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot');
+      // Never turn our back on a reachable flank for someone else's
+      // distant kill. A drop already in our path costs no detour.
+      if (goal && nearbyTarget && !refuel && !onDrop(goal) &&
+          (goal.d > 280 || Math.abs(angDiff(goal.b, me.ang)) > 0.65)) goal = null;
       if (goal) goal.killDrop = true;
       else if (refuel && (!nearbyTarget || myLen <= CFG.refuelAt)) {
         goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'refuel');
@@ -1975,14 +1979,26 @@
     ctx.strokeStyle = 'rgba(255,60,60,0.6)'; ctx.lineWidth = 2; ctx.stroke();
   }
 
+  // Brave can suspend painting the whole page while the game worker
+  // continues. Keep the live run visible from the tab in that case.
+  const gameTitle = document.title;
+  let nextTitle = 0;
   function drawHud() {
     const s = window.slither;
     const r = state.record, last = r.last;
+    const playing = state.wasPlaying;
+    const now = performance.now();
+    if (now >= nextTitle) {
+      nextTitle = now + 2000;
+      const live = playing ? state.lastKills + ' kills · ' + state.lastScore + ' · ' + state.mode : 'respawning';
+      document.title = state.enabled && document.hidden ?
+        gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length : gameTitle;
+    }
     hudText.textContent = [
-      `SLITHER BOT 5.8.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
-      `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
-      `safety  ${window.playing ? state.tier : '-'}`,
-      `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
+      `SLITHER BOT 5.8.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
+      `safety  ${playing ? state.tier : '-'}`,
+      `score   ${s && playing ? scoreOf(s) : '-'}   kills ${s && playing ? s.kill_count || 0 : '-'}`,
       `record  ${r.kills} kills in one life   best ${state.best}`,
       `run     ${r.lives + 1}   peak ${state.lifePeak}   ${state.wasPlaying ? Math.floor((performance.now() - state.spawnT) / 1000) : 0}s`,
       ...(r.twenty ? [`twenty  run ${r.twenty.run}   length ${r.twenty.length}`,
@@ -2033,26 +2049,25 @@
   function loop() {
     if (!alive) return;
     raf = requestAnimationFrame(loop);
-    lastRafT = performance.now();
+    lastDraw = lastRafT = performance.now();
     tick(true);
   }
-  let ticker = null;
+  let ticker = null, lastDraw = 0;
   const noop = () => {};
   try {
     const url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},16)'], { type: 'text/javascript' }));
     try { ticker = new Worker(url); } finally { URL.revokeObjectURL(url); }
     ticker.onmessage = () => {
       if (!alive || performance.now() - lastRafT <= 30) return;
-      // no animation frames: the game moves snakes in its rAF step (oef), so run it ourselves.
-      // hiddenLite: without its redraw (~2 ms a call, most of oef; nobody sees it) and without letting it queue
-      // another animation frame (no_raf): a hidden page never runs those, so ours piled up at 63 a second (531k by
-      // morning) to all fire in one frame when the page shows again. the game's own frame queued before it hid
-      // is still pending and restarts its loop then
+      // The client updates its own length display in redraw. Run it at
+      // low frequency when hidden, without queuing a frame per worker tick.
       if (CFG.driveHidden && typeof window.oef === 'function') {
-        const lite = CFG.hiddenLite, rd = window.redraw, nr = window.no_raf;
-        if (lite) { window.redraw = noop; window.no_raf = true; }
+        const rd = window.redraw, nr = window.no_raf, now = performance.now();
+        if (CFG.hiddenLite && now - lastDraw < 500) window.redraw = noop;
+        else lastDraw = now;
+        window.no_raf = true;
         try { window.oef(); } catch (e) {}
-        if (lite) { window.redraw = rd; window.no_raf = nr; }
+        finally { window.redraw = rd; window.no_raf = nr; }
       }
       tick(false);
     };
@@ -2131,9 +2146,10 @@
       window.removeEventListener('mouseup', blockMouseDown, true);
       if (window.onmousemove === guardedMouse) window.onmousemove = origMouse;
       try { window.setAcceleration(0); } catch (e) {}
+      document.title = gameTitle;
       canvas.remove(); hud.remove();
     },
   };
   loop();
-  console.log('[slither-bot] v5.8.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.8.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
