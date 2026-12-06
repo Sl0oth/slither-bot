@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.10.5
+// @version      5.11.0
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -986,11 +986,16 @@
         // A parallel run needs a hard turn across the lane. Aiming at a
         // sequence of future head positions alone misses those tight hooks.
         const laneSide = (me.yy - h.y) * Math.cos(h.wang) - (me.xx - h.x) * Math.sin(h.wang);
-        const hooks = h.dist < 440 && Math.abs(laneSide) > 10 ? 9 : 0;
+        // A broad turn across a cruising rival sometimes fits between
+        // the usual angles. Check that opening before giving up the cut.
+        const fine = !h.boosting && h.len >= 20 && h.dist < 550 && world.traffic <= 2 &&
+          Math.abs(angDiff(h.ang, h.wang)) < 0.25;
+        const hooks = Math.abs(laneSide) > 10 ? (fine ? 39 : h.dist < 440 ? 9 : 0) : 0;
         for (let j = 4 - hooks; j <= steps; j++) {
           let b, turn;
           if (j < 4) {
-            b = angNorm(h.wang - Math.sign(laneSide) * (0.6 + (3 - j) * 0.24));
+            const angle = fine ? 0.48 + (3 - j) * 0.06 : 0.6 + (3 - j) * 0.24;
+            b = angNorm(h.wang - Math.sign(laneSide) * angle);
             turn = Math.abs(angDiff(me.ang, b));
           } else {
             const ix = 2 * (j + world.lagK);
@@ -2240,7 +2245,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.10.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.11.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2401,5 +2406,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.10.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.11.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

@@ -631,6 +631,22 @@ scenario('hunter: take a crossing cutoff against a giant', () => hunterScene(50,
   snake(2, G + 380, G - 400, Math.PI / 2, 200),
 ]), d => bot.state.mode === 'cutoff' && bot.state.boosting && d.choice.safe && !d.choice.sim.soft && !d.goal);
 
+// Runs 4986 and 1541. The narrow winning angle was between the
+// original hook headings, so both approaches ended in a dodge.
+for (const side of [-1, 1]) {
+  const crossing = d => bot.state.mode === 'cutoff' && d.attack.id === 2 && bot.state.boosting &&
+    d.choice.safe && !d.choice.sim.soft && d.attack.lead > 0 && d.attack.lead <= 0.32;
+  scenario('hunter: cut across a cruising rival on a broad turn, side ' + side, () => ({
+    me: snake(1, G, G, side * 2.686, 180, { wang: side * 3.24, sc: 2.679, scang: 0.581, sp: 6.44 }),
+    enemies: [snake(2, G + 182, G - side * 449, side * 2.847, 78, { sc: 1.717, scang: 0.804, sp: 6.05 })],
+    foods: [],
+  }), d => crossing(d) && ang() * side < -1.5);
+  scenario('hunter: turn into the second crossing lane, side ' + side, () => ({
+    me: snake(1, G, G, side * 5.13, 82, { wang: side * 2.994, sc: 1.755, scang: 0.795, sp: 7.67 }),
+    enemies: [snake(2, G - 220, G + side * 343, side * 4.295, 38, { sc: 1.34, scang: 0.904, sp: 5.89 })],
+    foods: [],
+  }), d => crossing(d) && ang() * side > 2.4);
+}
 // Enter the target's forward cone on an active cutoff. A sudden boost
 // invalidates the old heading, but a fresh close counter can still win.
 {
