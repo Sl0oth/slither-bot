@@ -7,9 +7,11 @@ windows while it plays.
 
 ## Hunter behavior
 
-With Attack on, the bot looks for a safe crossing ahead of any size snake. If it cannot cut across yet, it approaches from the flank or circles a smaller target. A snake turning toward the bot can trigger a retreat even when that snake is tiny. Escape takes priority over an attack or food.
+Hunter attacks snakes of any size. It aims to cross just before the other head reaches its trail, with a predicted gap of at most 0.45 seconds. It accounts for steering delay, turns and how quickly its own tail will clear the lane. If the timing is off, it approaches from the side.
 
-The bot builds a boost reserve of 9 segments, then hunts until it drops to 6. During a hunt it collects food along a recently defeated snake’s trail when the game credits the kill and the approach is clear. It skips contested piles and keeps scouting when there is no target. Press **A** to switch off hunting and return to feeding.
+When a snake comes after it, Hunter looks for a counterattack or turns back around the attacker’s flank. It accepts tighter passes against that opponent and keeps collision checks for bodies, bystanders and the arena edge. It can still evade a direct rush or break out of a closing ring.
+
+A cutoff takes priority over food. Hunter collects uncontested groups of at least three large pellets from any dead snake, plus small leftovers from its own kills. At 4 segments it can refuel on ordinary food up to 6. Press **A** to switch off hunting and return to feeding.
 
 ## Install (Tampermonkey, recommended)
 

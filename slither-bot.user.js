@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.1.2
-// @description  Hunts for cutoffs, retreats from pursuit and collects safe kill drops.
+// @version      5.4.0
+// @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
 // @match        *://slither.com/io*
@@ -22,7 +22,7 @@
  *     turn rate, measured network lag, and edge-shrink tracking.
  *  4. When in danger: two-stage search (swerve A for N steps, then do B).
  *  5. Choose a safe cutoff or flank. Chase at boost speed only when there is fuel to spare.
- *  6. Leave pursuers, refuel near the boost threshold and collect uncontested kill drops.
+ *  6. Counter pursuers, refuel near the boost threshold and collect uncontested kill drops.
  *
  * Keys: T bot on/off, O overlay, A attacks, B boost, R auto-respawn
  */
@@ -40,7 +40,7 @@
     simDt: 0.05,
     horizon: 1.8,          // base look-ahead (s); grows with size
     maxHorizon: 2.8,
-    // safety margins: aggression comes from goal weights, never from shrinking these
+    // Normal safety margins. Only a selected duel target gets closer head passes.
     margin: 16,
     headMargin: 36,
     headUncertainty: 0.25,
@@ -55,11 +55,14 @@
     boostSp: 13.5,
     minBoostLen: 10,
     hunter: true,
-    crossingLead: 0.85,   // seconds ahead of the earliest intercept, leaving room for a lunge
+    // Recorded Slither.io pellets cluster at sizes 3–9.4 and 13.6–17.
+    dropSize: 12,
+    dropCount: 3,
+    maxCutLead: 0.45,     // max seconds from crossing to predicted contact with our trail
     ramShieldRatio: 0.18, // turn away into a tight coil against tiny boosting attackers
-    boostReserve: 9,       // start hunting here, then spend some of the reserve before refueling
-    refuelAt: 6,
-    escapeReserve: 4,      // below the hunting threshold, keep boost available for escapes
+    boostReserve: 6,       // stop gathering as soon as we can sustain a short sprint
+    refuelAt: 4,
+    escapeReserve: 3,      // below the hunting threshold, keep boost available for escapes
     huntLen: 12,
     cutoffMaxTurn: 2.6,
     attackCooldown: 0.3,
@@ -256,7 +259,7 @@
   }
 
   function onDrop(f) {
-    if (!state.drop || f.d > 1100) return false;
+    if (!state.drop) return false;
     const x = Math.floor(f.x / 80), y = Math.floor(f.y / 80);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
       if (state.drop.cells.has((x + i) + ',' + (y + j))) return true;
@@ -325,14 +328,16 @@
     }
 
     const foods = [];
-    const fl = senseFood && window.foods || [];
+    const fl = window.foods || [];
     for (let i = 0; i < fl.length; i++) {
       const f = fl[i];
       if (!f || f.eaten) continue;
-      const dx = f.xx - mx, dy = f.yy - my;
       const sz = f.sz || 1;
+      const rich = sz >= CFG.dropSize;
+      if (!senseFood && !rich) continue;
+      const dx = f.xx - mx, dy = f.yy - my;
       const d = Math.sqrt(dx * dx + dy * dy);
-      foods.push({ x: f.xx, y: f.yy, v: (sz * sz) / 6, d, b: Math.atan2(dy, dx) });
+      foods.push({ x: f.xx, y: f.yy, v: (sz * sz) / 6, d, b: Math.atan2(dy, dx), rich });
     }
     for (const f of dyingFood) {
       const dx = f.x - mx, dy = f.y - my;
@@ -412,7 +417,7 @@
   }
 
   // Simulate a manoeuvre.
-  function simulate(me, world, cand, speed, omega, wantPath, from, stopK) {
+  function simulate(me, world, cand, speed, omega, wantPath, from, stopK, trace) {
     const dt = CFG.simDt;
     const steps = Math.round(curHorizon / dt);
     const end = stopK || steps;
@@ -454,6 +459,7 @@
       x += Math.cos(a) * speed * dt;
       y += Math.sin(a) * speed * dt;
       if (path) path.push([x, y]);
+      if (trace) { trace[k * 2] = x; trace[k * 2 + 1] = y; }
 
       const ex = x - world.cx, ey = y - world.cy;
       const ed = edgeLimit - Math.sqrt(ex * ex + ey * ey);
@@ -473,7 +479,12 @@
       const tt = t + lagK * dt;
       for (let i = 0; i < hs.length; i++) {
         const h = hs[i];
-        const rr = h.r + myR + CFG.headMargin + Math.min(160, h.v * tt * CFG.headUncertainty);
+        // A duel accepts a close pass against this one head. Keep body, wall
+        // and bystander margins, and still veto an immediate turn or lunge.
+        const duel = cand.duelId != null && cand.duelId === h.id;
+        const pad = duel ? 8 + Math.min(18, h.v * tt * 0.08)
+          : CFG.headMargin + Math.min(160, h.v * tt * CFG.headUncertainty);
+        const rr = h.r + myR + pad;
         const mx = x - h.main[ix], my = y - h.main[iy];
         const d2 = mx * mx + my * my;
         const lim = g + rr;
@@ -484,7 +495,7 @@
           if (d < 0) risk -= d / (rr - h.r - myR) * dt * 4;
           g = d;
         }
-        if (h.id === ignoreId) continue;
+        if (h.id === ignoreId || (duel && t > state.lat + 0.22)) continue;
         // the turn/lunge arcs can't be farther from the main arc than both heads could travel
         const rs = h.r + myR + CFG.margin;
         const reach = rs + (h.v + vBoost) * tt;
@@ -669,13 +680,18 @@
 
   // Food goal: cluster every visible food, rank piles by value per second of travel (distance + turning),
   // drop piles a rival reaches first even if we boost, flag piles we only win by boosting (race).
-  function findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, cautious = false) {
+  function findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, mode = 'feed') {
+    const cautious = mode !== 'feed', loot = mode === 'loot';
     const C = 160;
     const cells = new Map();
     for (const f of world.foods) {
+      // Only real, uneaten large pellets count. A fading body or flying prey
+      // must not keep a looted trail alive.
+      if (loot && !f.rich) continue;
       const k = Math.floor(f.x / C) + ',' + Math.floor(f.y / C);
       let c = cells.get(k);
-      if (!c) { c = { sum: 0, sx: 0, sy: 0 }; cells.set(k, c); }
+      if (!c) { c = { sum: 0, sx: 0, sy: 0, count: 0 }; cells.set(k, c); }
+      c.count++;
       c.sum += f.v; c.sx += f.x * f.v; c.sy += f.y * f.v;
     }
     const lx = Math.cos(me.ang - Math.PI / 2), ly = Math.sin(me.ang - Math.PI / 2);
@@ -684,15 +700,19 @@
     let best = null;
     for (const [key, c0] of cells) {
       const [kx, ky] = key.split(',').map(Number);
-      const c = { sum: 0, sx: 0, sy: 0 };
+      const c = { sum: 0, count: 0 };
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
         const n = cells.get((kx + i) + ',' + (ky + j));
-        if (n) { c.sum += n.sum; c.sx += n.sx; c.sy += n.sy; }
+        if (n) { c.sum += n.sum; c.count += n.count; }
       }
       // value = the whole neighborhood, aim = this cell's own food (a curved trail's centroid is empty space);
       // the nearest dense cell of a big pile wins, so it eats piles from the near edge in
       if (c0.sum < c.sum * 0.15) continue;
       const x = c0.sx / c0.sum, y = c0.sy / c0.sum;
+      // Start on any substantial pile, then finish its last few pellets.
+      // Our own confirmed kill also qualifies when the victim was tiny.
+      if (loot && c.count < CFG.dropCount && !onDrop({ x, y }) &&
+          !(state.lastGoal?.killDrop && Math.hypot(x - state.lastGoal.x, y - state.lastGoal.y) < C)) continue;
       const d = Math.hypot(x - me.xx, y - me.yy);
       if (d < (cautious ? bodyRadius(me) : minD)) continue;
       if (Math.hypot(x - world.cx, y - world.cy) > world.edgeR - 150) continue;
@@ -751,7 +771,7 @@
         const turn = Math.abs(angDiff(Math.atan2(py - me.yy, px - me.xx), me.ang));
         const our = Math.hypot(px - me.xx, py - me.yy) / sp + turn / omega + state.lat;
         if (our + (e.boosting ? 0.6 : 0.35) < t && turn < maxTurn) {
-          const [ax, ay] = at(t + (CFG.hunter ? CFG.crossingLead : 0.25));
+          const [ax, ay] = at(t + 0.25);
           const value = (10 + e.len * 1.5) / (1 + e.dist / 400) / (1 + turn);
           if (!best || value > best.value) best = { e, x: ax, y: ay, b: Math.atan2(ay - me.yy, ax - me.xx), value };
           break;
@@ -762,32 +782,81 @@
   }
 
   function safeCrossing(sim) {
-    return sim.x !== undefined && !sim.soft && sim.minGap > CFG.attackGap && sim.risk <= 0.15;
+    return sim.x !== undefined && !sim.soft && sim.minGap > 3 && sim.risk <= 0.15;
   }
 
-  // A crossing that only works at boost speed must be tested at that speed from
-  // the start. At cruise speed the same heading often arrives behind the head.
-  function hunterCut(me, world, speed, boostSpeed, omega, mayBoost) {
+  // Compare our actual turning path with the target's moving head. A point
+  // counts only if we cross its lane and our tail will still be there on impact.
+  let cutTrace = new Float64Array(0);
+  function hunterCut(me, world, speed, boostSpeed, omega, mayBoost, challenger) {
     let best = null;
     const cruise = (me.ssp || 5.39 + 0.4 * (me.sc || 1)) * CFG.unitsPerSp;
-    const speeds = mayBoost ? [false, true] : [false];
+    const dt = CFG.simDt, steps = Math.round(curHorizon / dt);
+    if (cutTrace.length < 2 * (steps + 1)) cutTrace = new Float64Array(2 * (steps + 1));
+    cutTrace[0] = me.xx; cutTrace[1] = me.yy;
+    let bodyLength = 0, last = me;
+    for (let i = me.pts.length - 1; i >= 0; i--) {
+      const p = me.pts[i];
+      if (p.dying) continue;
+      bodyLength += Math.hypot(p.xx - last.xx, p.yy - last.yy);
+      last = p;
+    }
     for (const h of world.heads) {
-      if (h.dist > 1000 || Math.abs(angDiff(h.wang, Math.atan2(me.yy - h.y, me.xx - h.x))) < 0.35) continue;
-      for (const boosted of speeds) {
+      if (h.dist > 1000 || (challenger && h !== challenger)) continue;
+      const contact = h.r + bodyRadius(me);
+      const m = h.main;
+      const minLead = Math.max(0.08, state.lat * 0.75);
+      // Aim along the actual predicted arc, including when the other snake is
+      // turning into us. Sample both sides of the earliest reachable point.
+      for (const boosted of (mayBoost ? [false, true] : [false])) {
         const v = boosted ? boostSpeed : Math.min(speed, cruise);
-        const intercept = findIntercept(me, world, v, 1000, CFG.cutoffMaxTurn, h.id, Math.min(2.2, curHorizon));
-        if (!intercept || (boosted && Math.abs(angDiff(me.ang, intercept.b)) > 0.65)) continue;
-        const cand = { target: intercept.b };
-        const sim = simulate(me, world, cand, v, omega, state.overlay);
-        if (!safeCrossing(sim)) continue;
-        const value = 1 / (1 + h.dist / 400 + sim.risk + (boosted ? 0.15 : 0));
-        if (!best || value > best.value) best = {
-          value, boosted, cand, sim, dir: intercept.b, safe: true,
-          attack: { kind: 'cutoff', b: intercept.b, x: intercept.x, y: intercept.y, id: h.id, w: CFG.attackW, boost: boosted },
-        };
-        break;
+        const maxLead = Math.min(CFG.maxCutLead, (bodyLength + contact) / v);
+        if (maxLead < minLead || h.dist > (v + h.v) * curHorizon + contact) continue;
+        let prev = null;
+        for (let j = 4; j <= steps; j++) {
+          const ix = 2 * (j + world.lagK);
+          const dx = m[ix] - me.xx, dy = m[ix + 1] - me.yy;
+          // During input lag and the first half of the turn we are still
+          // travelling along our old heading. Aim from that projected position.
+          const bend = Math.abs(angDiff(Math.atan2(dy, dx), me.ang));
+          const run = Math.min(j * dt * 0.65, state.lat + bend / (2 * omega)) * v;
+          const ax = dx - run * Math.cos(me.ang), ay = dy - run * Math.sin(me.ang);
+          const b = Math.atan2(ay, ax), turn = Math.abs(angDiff(me.ang, b));
+          if (turn > (boosted ? 1.15 : CFG.cutoffMaxTurn)) continue;
+          const slack = j * dt - (run + Math.hypot(ax, ay)) / v - contact / h.v;
+          if (slack < minLead - 0.15 || slack > maxLead + turn / omega + state.lat) continue;
+          if (prev !== null && Math.abs(angDiff(b, prev)) < 0.025) continue;
+          prev = b;
+          const cand = { target: b, duelId: h.id };
+          const sim = simulate(me, world, cand, v, omega, false, null, null, cutTrace);
+          if (!safeCrossing(sim)) continue;
+          // Test points close to the proposed crossing. Interpolate the time the
+          // head reaches the lane so fast opponents can't skip between ticks.
+          const ux = (m[ix] - m[ix - 2]) / (h.v * dt), uy = (m[ix + 1] - m[ix - 1]) / (h.v * dt);
+          for (let k = Math.max(1, j - Math.ceil((maxLead + contact / h.v) / dt) - 3);
+               k <= Math.min(steps, j + 2); k++) {
+            const x = cutTrace[2 * k], y = cutTrace[2 * k + 1];
+            const rx = x - m[ix], ry = y - m[ix + 1];
+            const side = ry * ux - rx * uy;
+            const across = (y - cutTrace[2 * k - 1]) * ux - (x - cutTrace[2 * k - 2]) * uy;
+            if (Math.abs(across) < v * dt * 0.42 || side * (side - across) > 0) continue;
+            const frac = side / across;
+            const along = rx * ux + ry * uy - frac * ((x - cutTrace[2 * k - 2]) * ux + (y - cutTrace[2 * k - 1]) * uy);
+            if (Math.abs(along) > h.v * 0.18) continue;
+            const crossTime = (k - frac) * dt;
+            const lead = j * dt + (along - contact) / h.v - crossTime;
+            if (lead < minLead || lead > maxLead) continue;
+            const cost = lead * 2 + crossTime * 0.45 + sim.risk * 3 + turn * 0.08;
+            if (!best || cost < best.cost) best = {
+              cost, boosted, cand, sim, dir: b, safe: true,
+              attack: { kind: challenger ? 'counter' : 'cutoff', b, x, y, id: h.id, w: CFG.attackW, boost: boosted, lead, crossTime },
+            };
+            break;
+          }
+        }
       }
     }
+    if (best && state.overlay) best.sim = simulate(me, world, best.cand, best.boosted ? boostSpeed : Math.min(speed, cruise), omega, true);
     return best;
   }
 
@@ -798,7 +867,7 @@
     const cut = state.crossing;
     if (!cut || now > cut.until || !mayBoost) return null;
     const h = world.heads.find(e => e.id === cut.attack.id);
-    if (!h || h.boosting || Math.abs(angDiff(h.wang, cut.course)) > 0.24 ||
+    if (!h || (h.boosting && !cut.wasBoosting) || Math.abs(angDiff(h.wang, cut.course)) > 0.24 ||
         Math.abs(angDiff(h.ang, cut.course)) > 0.35) return null;
     const side = (me.yy - h.y) * Math.cos(cut.course) - (me.xx - h.x) * Math.sin(cut.course);
     if (side * cut.side < -(h.r + bodyRadius(me) + 35)) return null;
@@ -814,8 +883,8 @@
     for (const h of world.enemies) {
       const ux = Math.cos(h.wang), uy = Math.sin(h.wang);
       const side = (me.yy - h.y) * ux - (me.xx - h.x) * uy >= 0 ? 1 : -1;
-      const offset = h.r + bodyRadius(me) + 115;
-      const lead = Math.min(500, 0.8 * h.dist);
+      const offset = h.r + bodyRadius(me) + 85 + h.v * state.lat;
+      const lead = clamp(0.8 * h.dist, 220, 500);
       const x = h.x + ux * lead - side * uy * offset, y = h.y + uy * lead + side * ux * offset;
       const b = Math.atan2(y - me.yy, x - me.xx);
       if (Math.hypot(x - world.cx, y - world.cy) > world.edgeR - 250) continue;
@@ -825,7 +894,7 @@
       const leadOnRival = (me.xx - h.x) * ux + (me.yy - h.y) * uy;
       if (!best || cost < best.cost) best = {
         kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW,
-        boost: h.dist > 300 || leadOnRival < 100,
+        boost: h.dist < 950 && (h.dist > 300 || leadOnRival < 100),
       };
     }
     return best;
@@ -875,7 +944,7 @@
     if (!hunter || myLen <= CFG.refuelAt) state.fueled = false;
     else if (myLen >= CFG.boostReserve) state.fueled = true;
     const refuel = hunter && !state.fueled && state.boost;
-    const world = buildWorld(me, !hunter || refuel || state.killAt != null || !!state.drop);
+    const world = buildWorld(me, !hunter || refuel);
     curHorizon = clamp(CFG.horizon + myLen / 400, CFG.horizon, CFG.maxHorizon);
     world.lagK = clamp(Math.round(state.lat * 0.5 / CFG.simDt), 0, 4);
     world.trail = new Grid(world.cell);
@@ -898,14 +967,19 @@
     const canBoost = state.boost && myLen > (hunter ? CFG.escapeReserve : CFG.minBoostLen);
 
     if (hunter) trackKillDrop(me, world, now);
-    const crossing = hunter && continueCut(me, world, boostSpeed, omega, canBoost && !refuel, now);
+    let crossing = hunter && continueCut(me, world, boostSpeed, omega, canBoost, now);
     let pursuer = null, pursuitTime = Infinity;
     let crowd = 0, threat = 0;
     for (const h of world.heads) {
       if (hunter && (!crossing || crossing.attack.id !== h.id) && h.dist < (h.boosting ? 850 : 525)) {
         const toward = Math.atan2(me.yy - h.y, me.xx - h.x);
-        const t = h.dist / h.v;
-        if (Math.abs(angDiff(h.wang, toward)) < 0.55 && Math.abs(angDiff(h.ang, toward)) < 0.85 && t < pursuitTime) {
+        const t = h.dist / h.v, aim = Math.abs(angDiff(h.wang, toward));
+        // A passing snake can be facing roughly our way yet miss by several
+        // body widths. Leave extra room for boosters and snakes turning in.
+        const course = Math.abs(angDiff(h.ang, toward));
+        const closing = h.boosting || aim + 0.12 < course ||
+          Math.sin(aim) * h.dist < h.r + bodyRadius(me) + 65;
+        if (closing && aim < 0.55 && course < 0.85 && t < pursuitTime) {
           pursuer = h; pursuitTime = t;
         }
       }
@@ -930,10 +1004,16 @@
     // ring forming: leave while the opening is wide (far arc narrow only counts when one snake curls around us)
     const pressed = !trapped && (trap.gapWidth < CFG.warnArc || (curving && trap.farGap < CFG.trapArc && trap.wrapFrac >= 0.25) ||
       (curving && bigWrap && trap.wrapFrac >= 0.33));
-    // a bigger snake that has been closing on us keeps hunting: keep moving away from it for a while
-    // instead of drifting straight back to feed beside it
+    // Try the challenger's lane first. If a cut isn't open, swing onto a
+    // flank and try again next tick. Only disengage under immediate pressure.
+    if (pursuer) crossing = null;
+    const duel = hunter && !trapped && !pressed && threat <= 1 && !crowded && pursuer;
+    const counter = duel && hunterCut(me, world, speed, boostSpeed, omega, canBoost, duel);
+    const hook = duel && !counter && duel.dist / duel.v > state.lat + 0.42 &&
+      !(duel.boosting && Math.abs(angDiff(duel.ang, me.ang)) > 2.6 && duel.dist < 520);
+    if (counter || hook || crossing) state.flee = null;
     if ((wrapped || pressed) && bigWrap) state.flee = { id: wrapE.id, until: now + CFG.fleeMs };
-    else if (pursuer) state.flee = { id: pursuer.id, until: now + 1100, pursuit: true };
+    else if (pursuer && !counter && !hook) state.flee = { id: pursuer.id, until: now + 200, pursuit: true };
     else if (!state.flee && !hunter) {
       // every recorded wrap began with a much bigger head coming our way while we fed: leave before it curls
       for (const h of world.heads) {
@@ -941,7 +1021,11 @@
         if (Math.cos(angDiff(h.ang, Math.atan2(me.yy - h.y, me.xx - h.x))) > 0.6) { state.flee = { id: h.id, until: now + CFG.fleeMs }; break; }
       }
     }
-    const fleeE = state.flee && now < state.flee.until ? world.enemies.find((e) => e.id === state.flee.id && e.dist < 2000) : null;
+    let fleeE = state.flee && now < state.flee.until ? world.enemies.find((e) => e.id === state.flee.id && e.dist < 2000) : null;
+    if (hunter && fleeE && state.flee.pursuit && !pursuer && fleeE.dist > 250 && !pressed && !trapped) {
+      const toward = Math.atan2(me.yy - fleeE.y, me.xx - fleeE.x);
+      if (Math.cos(fleeE.ang - toward) < 0 && Math.cos(fleeE.wang - toward) < 0) fleeE = null;
+    }
     if (!fleeE) state.flee = null;
     else if (!state.flee.pursuit && fleeE.dist < CFG.fleeHoldRange) state.flee.until = Math.max(state.flee.until, now + 3000);
     // inside the hunter's curl "away from its body" points into the ring (live: fled into the far wall
@@ -990,31 +1074,35 @@
         Math.abs(angDiff(Math.atan2(h.y - me.yy, h.x - me.xx), me.ang)) > 1.3);
     const calm = !trapped && !pressed && !bigNear && !fleeE && threat <= 1 && now - state.lastDangerT > CFG.attackCooldown * 1000;
     let attack = null, cutPlan = null;
-    const canForage = !trapped && !pressed && !crowded && !fleeE && !threat;
-    const collectDrop = hunter && canForage && state.drop;
-    const allowFood = !hunter || (canForage && (refuel || collectDrop));
+    if (hunter && !trapped && !pressed && threat <= 1) {
+      cutPlan = counter || crossing || (calm && !pursuer && hunterCut(me, world, speed, boostSpeed, omega, canBoost));
+    }
+    const nearbyTarget = hunter && world.heads.some(h => h.dist < 950);
+    const canForage = !cutPlan && !pursuer && !trapped && !pressed && !crowded && !fleeE && !threat;
     let goal = null;
-    if (hunter && allowFood) {
-      const sensed = world.foods;
-      if (collectDrop) {
-        world.foods = sensed.filter(onDrop);
-        goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, true);
-        if (goal) goal.killDrop = true;
-      }
-      if (!goal && refuel) {
-        world.foods = sensed;
-        goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, true);
+    if (hunter && canForage && world.foods.length) {
+      goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'loot');
+      if (goal) goal.killDrop = true;
+      else if (refuel && (!nearbyTarget || myLen <= CFG.refuelAt)) {
+        goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed, 'refuel');
       }
     } else if (!hunter) goal = findFoodGoal(me, world, trap, turnR, speed, omega, boostSpeed);
     if (!hunter && CFG.pathFoodW > 0) buildFoodGrid(me, world.foods, curHorizon * CFG.boostSp * CFG.unitsPerSp + 100);
     if (hunter) {
-      if (calm && !crowded && !(goal && (refuel || collectDrop))) {
-        cutPlan = crossing || hunterCut(me, world, speed, boostSpeed, omega, canBoost && !refuel);
-        if (cutPlan) attack = cutPlan.attack;
-        else {
-          const enc = encircleTarget(me, world);
-          attack = enc ? { ...enc, kind: 'encircle', w: CFG.encircleW } : flankTarget(me, world, trap);
-        }
+      if (cutPlan) {
+        attack = cutPlan.attack;
+        state.encircle = null;
+      } else if (hook) {
+        // Pass off the incoming head's shoulder and face back into the fight.
+        const bearing = Math.atan2(duel.y - me.yy, duel.x - me.xx);
+        const side = angDiff(bearing, me.ang) > 0 ? -1 : 1;
+        const b = angNorm(bearing + side * Math.asin(Math.min(0.95, (duel.r + bodyRadius(me) + 125) / duel.dist)));
+        attack = { kind: 'counter', id: duel.id, b, w: CFG.attackW, boost: false,
+          x: me.xx + Math.cos(b) * duel.dist, y: me.yy + Math.sin(b) * duel.dist };
+        state.encircle = null;
+      } else if (calm && !crowded && !goal) {
+        const enc = encircleTarget(me, world);
+        attack = enc ? { ...enc, kind: 'encircle', w: CFG.encircleW } : flankTarget(me, world, trap);
       } else state.encircle = null;
     } else if (chaser) {
       state.encircle = null;
@@ -1040,9 +1128,8 @@
       const h = world.heads.find(e => e.id === cutPlan.attack.id);
       const side = (me.yy - h.y) * Math.cos(h.wang) - (me.xx - h.x) * Math.sin(h.wang);
       state.crossing = { cand: cutPlan.cand, attack: cutPlan.attack, boosted: cutPlan.boosted,
-        course: h.wang, side: Math.sign(side), until: now + 1800 };
+        course: h.wang, wasBoosting: h.boosting, side: Math.sign(side), until: now + 1000 * (cutPlan.attack.crossTime + 0.22) };
     } else if (!crossing || !cutPlan) state.crossing = null;
-    state.lastGoal = goal;
     world.goalX = goal ? goal.x : 1e9; world.goalY = goal ? goal.y : 1e9;
     const goalReach = goal ? Math.min(goal.d, speed * curHorizon) : 1;
     const jackpot = !!goal && goal.sum >= CFG.jackpot;
@@ -1161,7 +1248,7 @@
     const ramShield = hunter && myLen >= CFG.coilLen && world.heads.some(h =>
       h.boosting && h.dist < 650 && h.len < myLen * CFG.ramShieldRatio);
     const shieldRatio = ramShield ? CFG.ramShieldRatio : CFG.coilSmall;
-    if (shieldRatio > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
+    if (!cutPlan && !hook && shieldRatio > 0 && myLen >= CFG.coilLen && !bigNear && (trapped || pressed || threat > 0 || state.shieldSide)) {
       let pest = null;
       for (const h of world.heads) {
         if (h.dist > CFG.crowdRadius) continue;
@@ -1254,7 +1341,12 @@
     state.breakDir = breakout ? breakout.dir : null;
 
     // Two-stage search: swerve A then B for tight situations
-    const tight = !breakout && !shield && (!bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
+    // A two-stage route scores the second heading, but only sends the first.
+    // Don't keep delaying a clear counter-turn by another 400 ms every tick.
+    const directTurn = hook && bestStrict && !bestStrict.cand.spin &&
+      Math.abs(angDiff(bestStrict.dir, attack.b)) < 0.4 && bestStrict.sim.minGap > CFG.attackGap;
+    const tight = !cutPlan && !directTurn && !breakout && !shield &&
+      (!bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
     state.deep = false;
     if (tight) {
       state.deep = true;
@@ -1303,9 +1395,9 @@
     let mode = 'evade';
     const near = (a, b, tol) => b !== null && b !== undefined && Math.abs(angDiff(a, b)) < tol;
     if (breakout) mode = 'breakout';
-    else if (cutPlan) mode = 'cutoff';
+    else if (cutPlan) mode = cutPlan.attack.kind;
     else if (bestSafe) {
-      if (attack && attack.kind === 'counter' && (choice.cand.spin === attack.spin || near(choice.dir, attack.b, 0.4))) mode = 'counter';
+      if (attack && attack.kind === 'counter' && ((attack.spin && choice.cand.spin === attack.spin) || near(choice.dir, attack.b, 0.4))) mode = 'counter';
       else if (choice.cand.spin && !choice.then) mode = closed ? 'hold' : coil ? 'coil' : 'spin';
       else if (trapped && near(choice.dir, trap.escape, 0.45)) mode = 'breakout';
       else if (hunter && fleeE) mode = 'retreat';
@@ -1363,7 +1455,7 @@
           // in reach of an enemy's possible moves: boost if that gets us clear
           const sb = simBoost(choice);
           if (sb.tHit >= curHorizon && ((!sb.soft && choice.sim.soft) || sb.risk < choice.sim.risk * 0.7 || sb.minGap > choice.sim.minGap + 15)) {
-            boost = true; mode = 'dodge';
+            boost = true; if (mode !== 'counter') mode = 'dodge';
           }
         }
         if (boost && mode !== 'dodge') {
@@ -1374,6 +1466,10 @@
       }
     }
 
+    // Only keep a trail alive if we actually chose to collect it. An evasive
+    // turn must not pull us back toward a depleted or dangerous pile.
+    if (hunter && mode !== 'loot' && mode !== 'refuel') goal = null;
+    state.lastGoal = goal;
     if (mode === 'evade' || mode === 'escape' || mode === 'breakout' || mode === 'shield' || (mode === 'dodge' && choice.sim.risk > 0.05)) state.lastDangerT = now;
     let nearest = Infinity;
     for (const h of world.heads) if (h.dist < nearest) nearest = h.dist;
@@ -1574,7 +1670,7 @@
   function drawHud() {
     const s = window.slither;
     hudText.textContent = [
-      `SLITHER BOT · ${CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.4 · ${CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
@@ -1709,5 +1805,5 @@
       canvas.remove(); hud.remove();
     },
   };
-  console.log('[slither-bot] v5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.4.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
