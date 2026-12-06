@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.6.8
+// @version      5.6.9
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1020,12 +1020,17 @@
       const b = Math.atan2(y - me.yy, x - me.xx);
       if (Math.hypot(x - world.cx, y - world.cy) > world.edgeR - 250) continue;
       const distance = Math.hypot(x - me.xx, y - me.yy);
-      const cost = distance + 120 * Math.abs(angDiff(b, me.ang)) +
-        (rayAt(trap, b) < Math.min(distance, 700) - 60 ? 600 : 0);
       const leadOnRival = (me.xx - h.x) * ux + (me.yy - h.y) * uy;
+      // No sprint can win a straight race when we are a full turn behind
+      // a boosting head. Keep tracking it in case it turns across us.
+      const openingSpeed = -leadOnRival * h.v / Math.max(h.dist, 1);
+      const outOfReach = leadOnRival < -180 && openingSpeed > CFG.boostSp * CFG.unitsPerSp * 0.85;
+      const cost = distance + 120 * Math.abs(angDiff(b, me.ang)) +
+        (rayAt(trap, b) < Math.min(distance, 700) - 60 ? 600 : 0) +
+        (outOfReach ? 900 : 0.45 * openingSpeed) - Math.min(100, h.len);
       if (!best || cost < best.cost) best = {
         kind: 'pursue', id: h.id, b, x, y, cost, w: CFG.attackW,
-        boost: h.dist < 950 && (h.dist > 300 || leadOnRival < 100),
+        boost: !outOfReach && h.dist < 950 && (h.dist > 300 || leadOnRival < 100),
       };
     }
     return best;
@@ -1283,7 +1288,7 @@
       attack.boost = false;
       attack.w *= 0.3;
     }
-    if (hunter && !busyApproach && canBoost && !refuel && !cutPlan && attack && (attack.kind === 'pursue' || hook)) {
+    if (hunter && !busyApproach && canBoost && !refuel && !cutPlan && attack && ((attack.kind === 'pursue' && attack.boost) || hook)) {
       cutPlan = shoulderRun(me, world, attack, boostSpeed, omega);
       if (cutPlan) attack = cutPlan.attack;
     }
@@ -1857,7 +1862,7 @@
     const s = window.slither;
     const r = state.record, last = r.last;
     hudText.textContent = [
-      `SLITHER BOT 5.6.8 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.6.9 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
@@ -2008,5 +2013,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.6.8 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.6.9 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

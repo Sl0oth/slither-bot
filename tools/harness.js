@@ -497,6 +497,12 @@ const hunterScene = (len, enemies = []) => ({
 });
 scenario('hunter: ignore loose pellets with fuel', () => hunterScene(60),
   d => !d.goal && !d.attack && d.choice.safe && bot.state.mode === 'scout');
+const pullingAway = () => snake(2, G + 360, G + 40, 0, 7, { sp: 14 });
+scenario('hunter: conserve boost when a sprint cannot close the gap', () => hunterScene(30, [pullingAway()]),
+  d => d.attack?.id === 2 && !bot.state.boosting && d.choice.safe);
+scenario('hunter: leave a losing race for a reachable flank', () => hunterScene(30, [
+  pullingAway(), snake(3, G + 600, G - 650, Math.PI / 2, 40),
+]), d => d.attack?.id === 3 && bot.state.boosting && d.choice.safe);
 scenario('hunter: refuel when short', () => hunterScene(4),
   d => d.goal && bot.state.mode === 'refuel' && ang() < -1 && !bot.state.boosting);
 scenario('hunter: refuel from sparse pellets', () => ({
