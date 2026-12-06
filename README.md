@@ -11,8 +11,6 @@ With Attack on, the bot looks for a safe crossing ahead of any size snake. If it
 
 The bot seeks loose food below 18 segments to rebuild its boost reserve. Above that it collects food along a recently defeated snake’s trail when the game credits the kill and the approach is clear. It skips contested piles and keeps scouting when there is no target. Press **A** to switch off hunting and return to feeding.
 
-Open [the local practice arena](tools/arena.html) to watch the same userscript against scripted opponents. For public multiplayer, install the userscript as described below.
-
 ## Install (Tampermonkey, recommended)
 
 1. Install the **Tampermonkey** extension for Chrome, Edge or Firefox.
