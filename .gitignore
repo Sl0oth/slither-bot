@@ -3,3 +3,5 @@ tools/bot.min.js.prev
 tools/patch.json
 node_modules/
 .DS_Store
+
+.hunter-live/

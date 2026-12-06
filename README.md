@@ -13,7 +13,15 @@ When a snake comes after it, Hunter looks for a counterattack or turns back arou
 
 A cutoff takes priority over food. Hunter collects uncontested groups of at least three large pellets from any dead snake, plus small leftovers from its own kills. At 4 segments it can refuel on ordinary food up to 6. Press **A** to switch off hunting and return to feeding.
 
-## Install (Tampermonkey, recommended)
+## Live updates in Tampermonkey
+
+On a paired Mac, save changes to `slither-bot.user.js`. The local updater runs the decision tests against that exact file and publishes it only if they pass. The running Slither.io tab picks up changes automatically. The HUD shows the build ID and the number of swaps since the page loaded. Controls, life statistics and kill counts carry over. The new bot recalculates routes immediately.
+
+Tampermonkey caches the last working build. If the updater stops, the bot keeps playing. Running `./tools/build.sh` in a paired checkout starts the updater again if needed. The updater only listens on `127.0.0.1:18254`. Keep the ignored `.hunter-live` directory private. Stop the updater before switching to an untrusted branch because it tests and runs local code.
+
+For a new Mac, run `node tools/hot/server.js` and open the generated `.hunter-live/Install Hunter.webloc` in Brave with Tampermonkey enabled. Install the script once, then open Slither.io. Keep this script installed for live updates. The Tampermonkey entry shows the original installer version and the game HUD shows the active build.
+
+## Standalone install (Tampermonkey)
 
 1. Install the **Tampermonkey** extension for Chrome, Edge or Firefox.
 2. Open the Tampermonkey dashboard, click **+** (Create a new script).

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.4.0
+// @version      5.4.2
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -30,9 +30,7 @@
 (function () {
   'use strict';
 
-  if (window.__slitherBot) {
-    try { window.__slitherBot.destroy(); } catch (e) {}
-  }
+  let previous = window.__slitherBot;
 
   // ---------------------------------------------------------------- settings
   const CFG = {
@@ -141,6 +139,7 @@
 
   const state = {
     enabled: true, overlay: true, attack: true, boost: true, respawn: true,
+    swaps: previous?.running ? (previous.state.swaps || 0) + 1 : 0,
     lastTarget: null, boosting: false, mode: 'idle',
     encircle: null, coilSide: 0, shieldSide: 0, trap: null, trapFrame: 0, breakDir: null,
     lat: CFG.latency, cmdAng: null, cmdT: 0, cmdPending: false,
@@ -150,6 +149,15 @@
     diedAt: 0, lastRespawnTry: 0, fps: 0, frames: 0, fpsT: performance.now(), tier: '-', lastGoal: null, flee: null,
   };
   try { state.best = +localStorage.getItem('slitherBot.best') || 0; } catch (e) {}
+  // Carry the player's session across a hot swap, but recompute all geometry
+  // and attack plans from the current game frame with the new code.
+  if (previous?.state) {
+    for (const key of ['enabled', 'overlay', 'attack', 'boost', 'respawn', 'wasPlaying',
+      'best', 'lastScore', 'lastKills', 'killsTotal', 'deaths', 'lives', 'lifeSum',
+      'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled']) {
+      if (key in previous.state) state[key] = previous.state[key];
+    }
+  }
 
   let curHorizon = CFG.horizon;
 
@@ -1549,6 +1557,7 @@
   function blockMouseDown(e) {
     if (state.enabled && window.playing && e.target && e.target.tagName === 'CANVAS') e.stopImmediatePropagation();
   }
+  previous?.destroy(); previous = null;
   window.addEventListener('mousedown', blockMouseDown, true);
   window.addEventListener('mouseup', blockMouseDown, true);
 
@@ -1670,13 +1679,14 @@
   function drawHud() {
     const s = window.slither;
     hudText.textContent = [
-      `SLITHER BOT 5.4 · ${CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.4.2 · ${CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
       `best    ${state.best}   total kills ${state.killsTotal}`,
       `deaths  ${state.deaths}   avg life ${state.lives ? Math.round(state.lifeSum / state.lives) + 's' : '-'}`,
       `think   ${state.decideMs.toFixed(1)}ms  lag ${Math.round(state.lat * 1000)}ms  fps ${state.fps}`,
+      ...(state.liveBuild ? [`build   ${state.liveBuild.slice(0, 8)}   swaps ${state.swaps}`] : []),
     ].join('\n');
     for (const key in btnEls) {
       const { b, label, hot } = btnEls[key];
@@ -1718,7 +1728,7 @@
   const noop = () => {};
   try {
     const url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},16)'], { type: 'text/javascript' }));
-    ticker = new Worker(url);
+    try { ticker = new Worker(url); } finally { URL.revokeObjectURL(url); }
     ticker.onmessage = () => {
       if (!alive || performance.now() - lastRafT <= 30) return;
       // no animation frames: the game moves snakes in its rAF step (oef), so run it ourselves.
@@ -1789,11 +1799,11 @@
       console.error('[slither-bot]', err);
     }
   }
-  loop();
-
   window.__slitherBot = {
     state, CFG,
+    get running() { return alive; },
     destroy() {
+      if (!alive) return;
       alive = false;
       cancelAnimationFrame(raf);
       if (ticker) ticker.terminate();
@@ -1805,5 +1815,6 @@
       canvas.remove(); hud.remove();
     },
   };
-  console.log('[slither-bot] v5.4.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  loop();
+  console.log('[slither-bot] v5.4.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

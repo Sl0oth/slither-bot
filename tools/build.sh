@@ -8,5 +8,8 @@ node -e '
 const fs=require("fs");
 const out=fs.readFileSync("../slither-bot.user.js","utf8").split("\n").map(l=>l.trim()).filter(l=>l&&!l.startsWith("//")&&!l.startsWith("*")&&!l.startsWith("/*")).map(l=>l.replace(/\s+\/\/ .*$/,"")).join("\n");
 fs.writeFileSync("bot.min.js",out);'
-node harness.js bot.min.js 2>&1 | tail -1
+result=$(node harness.js bot.min.js) || { printf '%s\n' "$result"; exit 1; }
+printf '%s\n' "$result" | tail -1
+node --test hot/test.js
 if [ -f bot.min.js.prev ]; then node mkpatch.js bot.min.js.prev bot.min.js; fi
+node hot/ensure.js
