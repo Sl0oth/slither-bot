@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.6.4
+// @version      5.6.8
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -143,7 +143,12 @@
     tailGone: true, startSoft: true, evadeSoft: true, softBoostHead: true,
     edgeRayBuf: 700, tieKeepW: 2, wrapBoost: 1, pacerBoost: 1,
   });
-  const growth = Object.assign(Object.create(endurance), {
+  // In long runs, leave a little more space behind moving tails. At 19
+  // kills we got past the head but clipped the body it left behind.
+  const streak = Object.assign(Object.create(endurance), {
+    tailSp: 3.6, margin: 19, reactTime: 0.68,
+  });
+  const growth = Object.assign(Object.create(streak), {
     hunter: false, pathFoodW: 1, predatorK: 1.3, bigNearR: 900,
     encircleLenW: 4, encircleMaxMs: 8000, encircleCooldownMs: 30000,
   });
@@ -190,15 +195,16 @@
       r.kills = kills;
       r.killLife = state.lifeId;
       r.atKills = length;
-      if (!r.twenty && kills >= 20) r.twenty = { life: state.lifeId, at: Date.now(), length, kills };
+      if (!r.twenty && kills >= 20) r.twenty = { life: state.lifeId, run: r.lives + 1, at: Date.now(), length, kills };
       changed = true;
     }
     if (r.twenty && length > r.length) {
       const old = r.length;
       r.length = length;
       r.lengthLife = state.lifeId;
+      r.lengthRun = r.lives + 1;
       r.atLength = kills;
-      if (!r.twentyK && length >= 20000) r.twentyK = { life: state.lifeId, at: Date.now(), length, kills };
+      if (!r.twentyK && length >= 20000) r.twentyK = { life: state.lifeId, run: r.lives + 1, at: Date.now(), length, kills };
       changed ||= Math.floor(old / 50) !== Math.floor(length / 50);
     }
     if (changed) saveRecord();
@@ -919,6 +925,11 @@
           const cand = { target: b, duelId: h.id };
           const sim = simulate(me, world, cand, v, omega, false, null, null, cutTrace);
           if (!safeCrossing(sim)) continue;
+          if (state.trap.coverage >= 0.625 && me.sct >= CFG.coilLen) {
+            const out = Math.atan2(sim.y - me.yy, sim.x - me.xx);
+            const width = Math.atan2(2 * bodyRadius(me) + v / omega, CFG.trapNear);
+            if ([out, out - width, out + width].some(a => rayAt(state.trap, a) < CFG.trapNear)) continue;
+          }
           // At each point along our turn, find the opponent's expected
           // course just after us and interpolate the actual lane crossing.
           const lag = Math.round((contact / h.v + 0.16) / dt);
@@ -1058,7 +1069,10 @@
   // ---------------------------------------------------------------- decision
   function decide(me) {
     const myLen = me.sct || me.pts.length;
-    CFG = settings.hunter && state.attack ? (state.record.twenty ? growth : endurance) : settings;
+    CFG = settings;
+    if (settings.hunter && state.attack) {
+      CFG = state.record.twenty ? growth : state.lastKills >= 15 ? streak : endurance;
+    }
     const hunter = CFG.hunter && state.attack;
     // Using the same threshold for both transitions aborted a chase as soon
     // as the first segment burned off on the live server.
@@ -1124,7 +1138,10 @@
     const sweeping = hunter && bigWrap && wrapE.len >= 65 && trap.wrapFrac >= 0.35 &&
       Math.abs(Math.sin(Math.atan2(me.yy - wrapE.y, me.xx - wrapE.x) - wrapE.wang)) > 0.78;
     const closingRing = sweeping && trap.wrapFrac >= 0.5;
-    const openDuel = hunter && !closingRing && (pursuer || crossing || closeRival) &&
+    // At length 10,830 a straight-looking duel overrode 79% blocked
+    // rays. Large snakes need an exit wide enough for the next turn.
+    const boxed = hunter && myLen >= CFG.coilLen && trap.coverage >= 0.625 && !crossing;
+    const openDuel = hunter && !boxed && !closingRing && (pursuer || crossing || closeRival) &&
       threat <= 1 && !crowded && !curving && trap.openGap > CFG.trapArc &&
       world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) > CFG.trapNear;
     const wrapped = !openDuel && (closingRing || trap.wrapping ||
@@ -1135,7 +1152,7 @@
     const trapped = (!openDuel && trap.gapWidth < CFG.trapArc) || wrapped;
     const closed = trapped && trap.openGap === 0;   // no ray gets out even before heads close it: nothing to break out through
     // ring forming: leave while the opening is wide (far arc narrow only counts when one snake curls around us)
-    const pressed = !openDuel && !trapped && (trap.gapWidth < CFG.warnArc || (curving && trap.farGap < CFG.trapArc && trap.wrapFrac >= 0.25) ||
+    const pressed = !openDuel && !trapped && ((boxed && trap.farGap < CFG.trapArc) || trap.gapWidth < CFG.warnArc || (curving && trap.farGap < CFG.trapArc && trap.wrapFrac >= 0.25) ||
       (curving && bigWrap && trap.wrapFrac >= 0.33));
     // Try the challenger's lane first. If a cut isn't open, swing onto a
     // flank and try again next tick. Only disengage under immediate pressure.
@@ -1260,7 +1277,7 @@
     // Work around the outside of traffic until a real crossing opens.
     // Boosting on approach spent the only safe turn between two tiny heads.
     const busyApproach = attack?.kind === 'pursue' &&
-      (crowd >= 3 || (trap.coverage >= 0.38 && (crowd >= 2 ||
+      (crowd >= 3 || (myLen >= CFG.coilLen && trap.coverage >= 0.5) || (trap.coverage >= 0.38 && (crowd >= 2 ||
         world.heads.some(h => h.id === attack.id && h.len < myLen * CFG.ramShieldRatio))));
     if (busyApproach) {
       attack.boost = false;
@@ -1436,6 +1453,19 @@
           }
         }, true, rSkip);
         if (shield.sim.tHit < (state.shieldSide ? CFG.coilSafeT * 0.5 : CFG.coilSafeT)) shield = alt.sim.tHit >= CFG.coilSafeT ? alt : null;
+        // Long-range predictions often cross our own coil. A head about to
+        // meet us on this turn is different. Check for physical contact and
+        // leave the coil only if there is a demonstrably clearer route.
+        if (ramShield && shield) {
+          const until = Math.ceil((state.lat + 0.42) / CFG.simDt);
+          contactOnly(() => {
+            for (const h of world.heads) h.in0 = true;
+            const clear = cand => simulate(me, world, cand, speed, omega, false, null, until).tHit === Infinity;
+            if (clear(shield.cand)) return;
+            if (bestSafe && clear(bestSafe.cand)) { shield = null; return; }
+            if (shield !== alt && alt.sim.tHit >= CFG.coilSafeT && clear(alt.cand)) shield = alt;
+          });
+        }
       }
     }
     state.shieldSide = shield ? shield.cand.spin : 0;
@@ -1827,13 +1857,14 @@
     const s = window.slither;
     const r = state.record, last = r.last;
     hudText.textContent = [
-      `SLITHER BOT 5.6.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.6.8 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${window.playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${state.deep ? ' (deep)' : ''}`,
       `safety  ${window.playing ? state.tier : '-'}`,
       `score   ${s && window.playing ? scoreOf(s) : '-'}   kills ${s ? s.kill_count || 0 : '-'}`,
       `record  ${r.kills} kills in one life   best ${state.best}`,
       `run     ${r.lives + 1}   peak ${state.lifePeak}   ${state.wasPlaying ? Math.floor((performance.now() - state.spawnT) / 1000) : 0}s`,
-      ...(r.twenty ? [`growth  ${r.length}   kills at peak ${r.atLength}`] : []),
+      ...(r.twenty ? [`twenty  run ${r.twenty.run}   length ${r.twenty.length}`,
+        `growth  ${r.length}   run ${r.lengthRun}   kills at peak ${r.atLength}`] : []),
       ...(last ? [`last    ${last.kills} kills   ${last.peak}   ${last.sec}s   ${last.mode}`,
         `danger  gap ${last.gap}  head ${last.near}  crowd ${last.crowd}  ring ${last.trap}`] : []),
       ...(last?.approach?.length ? [`before  ${last.approach.map(s => s.mode + (s.boost ? '+' : '') + ' ×' + s.ratio + ' ring ' + s.ring).join(' → ')}`] : []),
@@ -1977,5 +2008,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.6.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.6.8 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

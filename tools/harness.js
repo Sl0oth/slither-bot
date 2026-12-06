@@ -545,7 +545,8 @@ scenario('hunter: two tiny boosters can turn into the exit of a cutoff', () => (
     snake(2, G + 175, G + 157, 3.559, 4, { sc: 1.019, sp: 11.33, scang: 0.995 }),
     snake(3, G - 128, G - 77, 2.626, 4, { sc: 1.019, sp: 14, scang: 0.995 }),
   ], foods: [],
-}), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.sim.tHit >= 1);
+}), d => bot.state.mode === 'shield' && !bot.state.boosting && d.choice.sim.tHit >= 1 &&
+  d.choice.cand.spin === 1); // The other turn meets the incoming head.
 for (const side of [-1, 1]) {
   scenario('hunter: sprint inside before the turn, side ' + side, () => hunterScene(50, [
     snake(2, G - 45, G + side * 105, 0, 25),
@@ -595,6 +596,11 @@ dropTest(false, false);
 dropTest(true, false);
 
 // Check the phase transition against individual lives, never the session sum.
+scenario('challenge: at 19 still take an open cutoff with a slower tail estimate', () => ({
+  me: snake(1, G, G, 0, 50, { kill_count: 19 }),
+  enemies: [snake(2, G + 380, G - 400, Math.PI / 2, 200)], foods: [],
+}), d => !bot.state.record.twenty && bot.state.mode === 'cutoff' && d.choice.safe &&
+  d.world.gStep < bot.CFG.tailSp * bot.CFG.unitsPerSp * bot.CFG.simDt);
 {
   fresh();
   const st = bot.state;
@@ -618,6 +624,18 @@ dropTest(true, false);
   step();
   results.push({ name: 'challenge: growth remains active after respawning',
     ok: st.lastKills === 0 && st.record.kills === 20 && !!st.debug.goal });
+  // The game uses lookup tables for the displayed length.
+  global.fpsls = { 50: 1334.7 };
+  global.fmlts = { 50: 1 };
+  step();
+  const firstMark = st.record.twentyK;
+  global.fpsls[50] += 30;
+  step();
+  results.push({ name: 'challenge: keep the 20k milestone and track further growth',
+    ok: st.record.twenty.run === 2 && firstMark?.run === 3 && st.record.twentyK === firstMark &&
+      firstMark.length >= 20000 && st.record.length > firstMark.length && st.record.lengthRun === 3 });
+  delete global.fpsls;
+  delete global.fmlts;
 }
 
 console.table(results);
