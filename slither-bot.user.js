@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.9.5
+// @version      5.9.6
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -177,6 +177,7 @@
       'spawnT', 'diedAt', 'lastRespawnTry', 'deathLog', 'snaps', 'lat', 'fueled', 'record', 'lifePeak', 'lifeId', 'player', 'corner', 'actions']) {
       if (key in previous.state) state[key] = previous.state[key];
     }
+    if (previous.state.drop?.cells instanceof Map) state.drop = previous.state.drop;
   }
 
   function saveRecord() {
@@ -223,6 +224,7 @@
     }));
     if (state.corner) r.last.corner = state.corner;
     r.last.actions = state.actions;
+    state.drop = state.killAt = state.lostVictim = null;
     state.actions = null;
     state.corner = null;
     r.history = [...(r.history || []), r.last].slice(-30);
@@ -322,6 +324,17 @@
   // A kill notification and the victim leaving the live list may arrive on adjacent ticks.
   // Match the vanished head to our body, then mark the cells along that victim's last trail.
   function trackKillDrop(me, world, now) {
+    // A second kill can arrive while we're still lining up on the
+    // first trail. Keep expiry per cell so new kills never renew old ones.
+    if (state.drop && now >= state.drop.nextExpiry) {
+      let next = Infinity;
+      for (const [key, until] of state.drop.cells) {
+        if (until <= now) state.drop.cells.delete(key);
+        else next = Math.min(next, until);
+      }
+      if (state.drop.cells.size) state.drop.nextExpiry = next;
+      else state.drop = null;
+    }
     const previous = state.debug;
     if (previous) {
       let victim = null, nearest = Infinity;
@@ -336,17 +349,22 @@
     }
     const lost = state.lostVictim;
     if (lost && state.killAt != null && Math.abs(lost.at - state.killAt) < 1200) {
-      const cells = new Set();
-      const mark = (x, y) => cells.add(Math.floor(x / 80) + ',' + Math.floor(y / 80));
+      const drop = state.drop ||= { cells: new Map(), nextExpiry: Infinity };
+      const until = now + 9000;
+      drop.nextExpiry = Math.min(drop.nextExpiry, until);
+      const mark = (x, y) => drop.cells.set(Math.floor(x / 80) + ',' + Math.floor(y / 80), until);
       mark(lost.victim.x, lost.victim.y);
       for (const p of lost.victim.s.pts) mark(p.xx, p.yy);
-      state.drop = { cells, until: now + 9000 };
+      const actions = state.actions;
+      if (actions) {
+        actions.tracked = (actions.tracked || 0) + 1;
+        actions.biggest = Math.max(actions.biggest || 0, lost.victim.len);
+      }
       state.killAt = null;
       state.lostVictim = null;
     }
     if (state.killAt != null && now - state.killAt > 1200) state.killAt = null;
     if (lost && now - lost.at > 1200) state.lostVictim = null;
-    if (state.drop && now > state.drop.until) state.drop = null;
   }
 
   function onDrop(f) {
@@ -2094,25 +2112,27 @@
     const playing = state.wasPlaying;
     const actions = playing ? state.actions : last?.actions;
     const share = n => Math.round(100 * n / actions.total) + '%';
+    const drops = actions?.tracked ? 'tracked ' + actions.tracked + '   largest ' + actions.biggest + ' segments' : '';
     const now = performance.now();
     if (now >= nextTitle) {
       nextTitle = now + 2000;
       const live = playing ? state.lastKills + ' kills · ' + state.lastScore + ' · ' + state.mode : 'respawning';
       const stats = actions?.total && CFG.hunter ?
         ' · fight ' + share(actions.fight) + ' · retreat ' + share(actions.retreat) +
-        ' · lag ' + share(actions.lag) : '';
+        ' · lag ' + share(actions.lag) + (drops ? ' · ' + drops : '') : '';
       const prior = last ? ' · last ' + last.kills + '/' + last.peak + ' ' + last.mode : '';
       document.title = state.enabled && document.hidden ?
         gameTitle + ' · ' + live + ' · run ' + (r.lives + 1) + ' · best ' + r.length + stats + prior : gameTitle;
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.9.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.9.6 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
         `moves   fight ${share(actions.fight)}  loot ${share(actions.loot)}  fuel ${share(actions.refuel)}  retreat ${share(actions.retreat)}`,
       ] : []),
+      ...(drops && CFG.hunter ? ['drops   ' + drops] : []),
       `score   ${s && playing ? scoreOf(s) : '-'}   kills ${s && playing ? s.kill_count || 0 : '-'}`,
       `record  ${r.kills} kills in one life   best ${state.best}`,
       `run     ${r.lives + 1}   peak ${state.lifePeak}   ${state.wasPlaying ? Math.floor((performance.now() - state.spawnT) / 1000) : 0}s`,
@@ -2235,7 +2255,7 @@
             state.deathLog.push({ lifeSec: Math.round(life), before, last });
             if (state.deathLog.length > 30) state.deathLog.shift();
           }
-          state.killAt = null; state.lostVictim = null; state.drop = null; state.crossing = null; state.fueled = false;
+          state.crossing = null; state.fueled = false;
           state.snaps = [];
           state.wasPlaying = false; state.deaths++; state.diedAt = now;
           state.boosting = false; state.lastTarget = null; state.encircle = null; state.lastGoal = null;
@@ -2267,5 +2287,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.9.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.9.6 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

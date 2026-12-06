@@ -9,11 +9,13 @@ windows while it plays.
 
 Hunter attacks snakes of any size. It runs close alongside the other head, then turns sharply across its path. It only commits to a new cutoff when the opponent is predicted to reach the trail within 0.32 seconds of the crossing. It accounts for steering delay, turns and how quickly its own tail will clear the lane.
 
-When a snake charges, Hunter tries to turn into the attack and cut across its head. It accepts tighter passes against that opponent and keeps collision checks for bodies, bystanders and the arena edge. It can still evade a direct collision or break out of a closing ring. Once the ring opens, Hunter can reengage after a quarter of a second.
+When a snake charges, Hunter tries to turn into the attack and cut across its head. It accepts tighter passes against that opponent and keeps collision checks for bodies, bystanders and the arena edge. It can still evade a direct collision or break out of a closing ring. Hunter cancels a retreat immediately when a safe duel opens up. The HUD shows the cause of a retreat and how much space is open.
+
+Between fights, Hunter favors large reachable rivals and snakes following a trail of dropped mass. It can sprint from farther away when the field is clear. These preferences never override a close cutoff.
 
 A cutoff or a rival at Hunter’s shoulder takes priority over food, even when fuel is low. With two incoming snakes, Hunter can cross the faster one if the second leaves a clear exit. When Slither reports lag, Hunter keeps tracking the target and holds off on starting a pursuit sprint.
 
-Hunter collects groups of at least three large pellets from a dead snake, plus small leftovers from its own kills. It can follow a curved trail or pick up mass along a chase. At four segments it can refuel on ordinary pellets up to six. It saves the last burst for a close cut or escape.
+Hunter collects groups of at least three large pellets from a dead snake, plus small leftovers from its own kills. It can follow a curved trail or pick up mass along a chase. It remembers each kill trail for nine seconds even when another kill comes in. The drops line counts kills matched to a disappearing rival and shows the largest victim in body segments. Slither.io reports the actual kill count separately. At four segments Hunter can refuel on ordinary pellets up to six. It saves the last burst for a close cut or escape.
 
 ### Single-life challenge
 

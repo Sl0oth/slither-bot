@@ -722,6 +722,32 @@ dropTest(false, true, true);
 dropTest(true, true, true);
 dropTest(true, true);
 dropTest(false, false);
+{
+  const me = snake(1, G, G, 0, 45);
+  const first = snake(2, G - 80, G + 20, Math.PI, 45);
+  const second = snake(3, G - 240, G - 20, 0, 10);
+  const passing = snake(4, G + 910, G + 240, 0, 20);
+  fresh();
+  setWorld(me, [first, second], []);
+  step();
+  me.kill_count = 1;
+  setWorld(me, [second], []);
+  step();
+  skip(3000);
+  me.kill_count = 2;
+  setWorld(me, [passing], pile(G + 230, G + 20, 2, 13.6));
+  step();
+  const st = bot.state;
+  results.push({ name: 'hunter: keep an earlier drop through a second kill',
+    ok: st.mode === 'loot' && st.debug.goal?.x > G + 160 && st.actions.tracked === 2 && st.actions.biggest === 45 });
+  skip(6500);
+  step();
+  results.push({ name: 'hunter: the second kill cannot extend the earlier drop',
+    ok: !!st.drop && !st.debug.goal && st.debug.attack?.id === 4 });
+  skip(3000);
+  step();
+  results.push({ name: 'hunter: expire the last trail independently', ok: !st.drop });
+}
 dropTest(true, false);
 
 // Check the phase transition against individual lives, never the session sum.
