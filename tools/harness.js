@@ -490,6 +490,22 @@ withCfg({ ...armB, coilSmall: 0, softBoostHead: true }, () => sequence('softBoos
   (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && dirs.every((a) => angAbs(a - 0.33) > 0.8)));
 
 bot.CFG.hunter = hunterDefault;
+// Run 4394. There's no room for the outside turn and a booster is
+// matching our speed on the inside. Braking lets it pass our head.
+for (const side of [-1, 1]) {
+  scenario('hunter: brake beside a parallel booster at the edge, side ' + side, () => {
+    const x = G - 10832, y = G - side * 10898;
+    return {
+      me: snake(1, x, y, side * 2.361, 166, { wang: side * 2.233, sp: 14, sc: 2.547, scang: 0.609 }),
+      enemies: [snake(2, x + 84, y + side * 61, side * 2.479, 7, {
+        sp: 14, sc: 1.047, scang: 0.986,
+        pts: [[310,52],[288,43],[260,39],[227,34],[190,32],[148,34],[107,43]]
+          .map(([dx, dy]) => ({ xx: x + dx, yy: y + side * dy })),
+      })], foods: [], edgeR: 15518.69,
+    };
+  }, d => !bot.state.boosting && !d.choice.cand.spin && d.choice.sim.tHit >= 0.65 &&
+    angAbs(ang() - side * 2.361) < 0.1);
+}
 {
   const overlay = bot.state.overlay;
   const { me, enemies, foods } = wideGap();

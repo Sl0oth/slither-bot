@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.10.4
+// @version      5.10.5
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1744,6 +1744,19 @@
             if (bestSafe && clear(bestSafe.cand)) { shield = null; return; }
             const canFlip = shield !== alt && alt.sim.tHit >= CFG.coilSafeT;
             if (canFlip && clear(alt.cand)) { shield = alt; return; }
+            // If a body on the outside rules out turning away, don't
+            // curl into a booster pacing us shoulder to shoulder. Brake
+            // in our lane until it passes, then turn across its tail.
+            if (hunter && crowd === 1 && !state.shieldSide && shield.cand.spin !== pref &&
+                speed > 300 && pest.dist < 240 && Math.abs(angDiff(pest.ang, me.ang)) < 0.55) {
+              const cruise = (me.ssp || 5.39 + 0.4 * (me.sc || 1)) * CFG.unitsPerSp;
+              const cand = { target: me.ang, ramp: throttle(me, cruise, false) };
+              const sim = simulate(me, world, cand, cruise, omega, state.overlay);
+              if (sim.tHit >= 0.65) {
+                shield = { cand, sim, dir: me.ang, safe: false };
+                return;
+              }
+            }
             if (!swarm) return;
             // If neither turn has the full buffer, don't throw away a
             // contact-free coil for a route that is certain to collide.
@@ -1754,7 +1767,7 @@
         }
       }
     }
-    state.shieldSide = shield ? shield.cand.spin : 0;
+    state.shieldSide = shield?.cand.spin || 0;
 
     let breakout = null;
     const earlyExit = CFG === growth && !trapped && sweeping && wrapE.boosting;
@@ -1886,7 +1899,7 @@
       else if (goal && goal.sum > 30 && near(choice.dir, goal.b, 0.35)) mode = 'feast';
       else mode = 'feed';
     }
-    if (shield) mode = 'shield';
+    if (shield) mode = shield.cand.spin ? 'shield' : 'dodge';
 
     const simBoost = (r) => {
       if (hunter && !r.then && !r.cand.spin && mode === 'pursue' && r.safe && !busyApproach) {
@@ -2227,7 +2240,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.10.4 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.10.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2388,5 +2401,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.10.4 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.10.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
