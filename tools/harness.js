@@ -490,9 +490,19 @@ withCfg({ ...armB, coilSmall: 0, softBoostHead: true }, () => sequence('softBoos
   (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && dirs.every((a) => angAbs(a - 0.33) > 0.8)));
 
 bot.CFG.hunter = hunterDefault;
-// Run 4394. There's no room for the outside turn and a booster is
-// matching our speed on the inside. Braking lets it pass our head.
 for (const side of [-1, 1]) {
+  // Run 5452. The predicted path of a three-segment snake looked
+  // like a closed ring even though its tail clears the lane.
+  scenario('hunter: counter a short rush through an open lane, side ' + side, () => ({
+    me: snake(1, G, G, side * 0.922, 189, { wang: side * 2.602, sc: 2.764, scang: 0.564, sp: 6.56 }),
+    enemies: [snake(2, G + 86, G - side * 330, side * 1.914, 3, {
+      sc: 1.009, scang: 0.997, sp: 5.79,
+      pts: [[95,-422],[102,-381],[90,-341]].map(([x,y]) => ({ xx: G + x, yy: G + side * y })),
+    })], foods: [],
+  }), d => bot.state.trap.coverage > 0.6 && !bot.state.snap.flee && d.choice.safe &&
+    bot.state.mode === 'counter' && d.attack.id === 2 && ang() * side < -0.8);
+  // Run 4394. There's no room for the outside turn and a booster is
+  // matching our speed on the inside. Braking lets it pass our head.
   scenario('hunter: brake beside a parallel booster at the edge, side ' + side, () => {
     const x = G - 10832, y = G - side * 10898;
     return {

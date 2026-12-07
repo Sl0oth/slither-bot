@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.11.0
+// @version      5.11.1
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1326,8 +1326,18 @@
     // on the rival as long as the near exit spans more than half a turn.
     const openApproach = hunter && !sweeping && crowd <= 2 && trap.openGap >= 3.6 &&
       trap.coverage < 0.625 && trap.wrapFrac < 0.48 && world.heads.some(h => h.dist < 950);
-    const openDuel = hunter && !boxed && !closingRing && (pursuer || crossing || closeRival || outsideBend || openApproach) &&
-      threat <= 1 && !crowded && (!curving || outsideBend || openCharge || openApproach) && trap.openGap > CFG.trapArc &&
+    // A short snake racing at us can block most of the trap
+    // rays with its future path. Counter before it arrives if that
+    // trail will clear in time, keeping close shield turns intact.
+    const oncoming = wrapE && (wrapE === pursuer || (crossing && crossing.attack.kind === 'counter' && crossing.attack.id === wrapE.id));
+    const shortRush = hunter && oncoming && !state.shieldSide &&
+      !sweeping && !curving && crowd === 1 && wrapE.bodyL < CFG.trapNear &&
+      (wrapE.dist > 350 || Math.abs((me.xx - wrapE.x) * Math.sin(wrapE.wang) -
+        (me.yy - wrapE.y) * Math.cos(wrapE.wang)) < bodyRadius(me) + wrapE.r + 25) &&
+      trap.openGap > 4.1;
+    const ordinaryDuel = !boxed && !closingRing && (pursuer || crossing || closeRival || outsideBend || openApproach) &&
+      threat <= 1 && !crowded && (!curving || outsideBend || openCharge || openApproach) && trap.openGap > CFG.trapArc;
+    const openDuel = hunter && (shortRush || ordinaryDuel) &&
       world.edgeR - Math.hypot(me.xx - world.cx, me.yy - world.cy) > CFG.trapNear;
     const wrapped = !openDuel && (closingRing || trap.wrapping ||
       (trap.wrapFrac >= 0.5 && !!wrapE && wrapE.len >= myLen * 0.5 && (curving || trap.wrapFrac >= 0.6)) ||
@@ -2245,7 +2255,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.11.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.11.1 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2406,5 +2416,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.11.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.11.1 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
