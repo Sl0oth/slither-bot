@@ -490,6 +490,14 @@ withCfg({ ...armB, coilSmall: 0, softBoostHead: true }, () => sequence('softBoos
   (dirs, ex) => dirs.length === 2 && ex.every((x) => x.mode === 'evade') && dirs.every((a) => angAbs(a - 0.33) > 0.8)));
 
 bot.CFG.hunter = hunterDefault;
+// No route has the full safety margin here. A hard turn buys two
+// more ticks before predicted contact, even after a slow frame.
+for (const thinkBudgetMs of [0, 40]) {
+  withCfg({ thinkBudgetMs }, () => scenario('hunter: keep the longer clear turn with ' + thinkBudgetMs + ' ms left', () => {
+    const f = FX['6987_seq'][6], o = G - f.grd;
+    return { me: fxObj(f.me, o), enemies: f.sn.map(s => fxObj(s, o)), foods: [], edgeR: f.fg };
+  }, d => bot.state.mode === 'evade' && d.choice.sim.tHit >= 0.4));
+}
 for (const side of [-1, 1]) {
   // Run 5452. The predicted path of a three-segment snake looked
   // like a closed ring even though its tail clears the lane.

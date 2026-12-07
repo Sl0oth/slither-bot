@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.11.2
+// @version      5.11.5
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -1892,10 +1892,16 @@
     let softPick = null;
     if (CFG.evadeSoft && !breakout && !bestSafe && !shield) contactOnly(() => {
       let best = -Infinity;
-      for (const cand of cands) {
-        if (performance.now() - now > CFG.thinkBudgetMs) break;
+      // An expensive two-stage search can exhaust the time budget.
+      // Still check both hard turns and straight ahead before giving up.
+      const rushed = hunter && performance.now() - now >= CFG.thinkBudgetMs - 0.2;
+      const options = rushed ? [...SPINS, { target: me.ang }] : cands;
+      for (const cand of options) {
+        if (!rushed && performance.now() - now > CFG.thinkBudgetMs) break;
         const sim = simulate(me, world, cand, speed, omega, state.overlay);
-        const v = Math.min(sim.tHit, curHorizon) * 100 - sim.risk * 50 + CFG.tieKeepW * tieOf(cand.target, cand.spin, sim.tHit);
+        // With every normal route blocked, a near miss is preferable
+        // to hitting a body sooner just to stay out of a safety margin.
+        const v = Math.min(sim.tHit, curHorizon) * 100 - sim.risk * (hunter ? 8 : 50) + CFG.tieKeepW * tieOf(cand.target, cand.spin, sim.tHit);
         if (v > best) { best = v; softPick = { cand, dir: cand.spin ? angNorm(me.ang + cand.spin * 1.2) : cand.target, sim, safe: false, score: v - 1000 }; }
       }
     });
@@ -2263,7 +2269,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.11.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.11.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2424,5 +2430,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.11.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.11.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
