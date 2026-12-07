@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.11.5
+// @version      5.12.0
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -2011,6 +2011,39 @@
       }
     }
 
+    // A rival can reach a drop before we can turn back. If the
+    // chosen route already goes alongside it, collect the near edge
+    // without changing the fight, escape route or boost decision.
+    if (hunter && !cutPlan && !goal && !shield && !closed && !choice.then && !choice.cand.spin &&
+        !window.lagging && choice.safe && safeCrossing(choice.sim) &&
+        world.nearFoods.length >= CFG.dropCount && mode !== 'counter' && mode !== 'encircle') {
+      const mass = world.nearFoods.filter(f => f.rich && f.d < 540);
+      if (mass.length >= CFG.dropCount) {
+        buildFoodGrid(me, mass, 650);
+        const v = boost ? boostSpeed : Math.min(speed, (me.ssp || 5.39 + 0.4 * (me.sc || 1)) * CFG.unitsPerSp);
+        const direct = { ...choice.cand, ramp: throttle(me, v, boost) };
+        const line = simulate(me, world, direct, v, omega, state.overlay);
+        if (safeCrossing(line)) {
+          let gain = 28;
+          const dir = choice.dir;
+          const exit = rayAt(trap, Math.atan2(line.y - me.yy, line.x - me.xx));
+          for (const offset of [-0.08, 0.08, -0.16, 0.16, -0.24, 0.24]) {
+            const target = angNorm(dir + offset);
+            if (!near(target, me.ang, 2.5) || (attack && !near(target, attack.b, 0.25))) continue;
+            const cand = { ...direct, target };
+            const sim = simulate(me, world, cand, v, omega, state.overlay);
+            if (!safeCrossing(sim) || sim.risk > line.risk || sim.food - line.food <= gain ||
+                sim.minGap < Math.min(70, line.minGap) || Math.hypot(sim.x - line.x, sim.y - line.y) > 135) continue;
+            const end = Math.atan2(sim.y - me.yy, sim.x - me.xx);
+            if (rayAt(trap, end) < Math.min(CFG.trapRange, exit)) continue;
+            gain = sim.food - line.food;
+            choice = { ...choice, cand, sim, dir: target };
+          }
+          if (breakout) state.breakDir = choice.dir;
+        }
+      }
+    }
+
     // Only keep a trail alive if we actually chose to collect it. An evasive
     // turn must not pull us back toward a depleted or dangerous pile.
     if (hunter && mode !== 'loot' && mode !== 'refuel') goal = null;
@@ -2269,7 +2302,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.11.5 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.12.0 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2430,5 +2463,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.11.5 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.12.0 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();

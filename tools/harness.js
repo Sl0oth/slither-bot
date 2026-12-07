@@ -569,6 +569,21 @@ for (const side of [-1, 1]) {
   }), d => !d.goal && d.attack.id === 2 && d.choice.safe && bot.state.mode === 'pursue' &&
     angAbs(ang() - d.attack.b) < 0.16 && d.choice.sim.food > 100);
 }
+for (const side of [-1, 1]) for (const offset of [70, 170]) {
+  const overlay = bot.state.overlay;
+  bot.state.overlay = true;
+  scenario('hunter: sweep the near edge without leaving pursuit, offset ' + side * offset, () => ({
+    ...hunterScene(50, [snake(2, G + 850, G + side * 80, 0, 6)]),
+    foods: Array.from({ length: 8 }, (_, i) => ({ xx: G + 240 + i * 15, yy: G + side * offset, sz: 14 })),
+  }), (d, me) => {
+    const radius = bot.CFG.eatR * (14.5 * me.sc + 1);
+    const hits = global.foods.filter(f => d.choice.sim.path.some(([x,y]) =>
+      Math.hypot(f.xx - x, f.yy - y) < radius)).length;
+    return !d.goal && d.attack?.id === 2 && bot.state.mode === 'pursue' && bot.state.boosting &&
+      d.choice.safe && !d.choice.sim.soft && angAbs(ang() - d.attack.b) < 0.25 && hits === (offset === 70 ? 8 : 0);
+  });
+  bot.state.overlay = overlay;
+}
 global.lagging = true;
 scenario('hunter: keep tracking on stale updates without boosting blind', () => hunterScene(40, [
   snake(2, G + 820, G + 120, 0, 45),
