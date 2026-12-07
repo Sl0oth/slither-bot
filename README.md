@@ -5,6 +5,16 @@ It never moves your mouse or presses keys on your computer. It reads the game's 
 data in the page and writes the game's own steering values, so you can use other
 windows while it plays.
 
+## Install one Tampermonkey script
+
+**[Open slither-bot.user.js](./slither-bot.user.js)**. This file contains the entire bot, including Hunter, the overlay, controls and auto-respawn. You only need Tampermonkey and this one file. No local server, build step or second script is required.
+
+1. While signed in to GitHub, open the file above and click **Copy raw file**.
+2. In Tampermonkey, open **Create a new script**, replace the entire template with the copied code and save. If you already have **Slither Bot** installed, replace its contents instead of creating a duplicate. Keep only one copy enabled.
+3. Open or refresh [Slither.io](https://slither.io/). Look for **HUNTER RUNNING** in the top-left panel. Press **T** to pause or resume.
+
+If you're already using the live-update version on your development Mac, keep that single script installed to retain hot swapping. The standalone file is for running Hunter independently.
+
 ## Hunter behavior
 
 Hunter attacks snakes of any size. It runs close alongside the other head, then turns sharply across its path. It only commits to a new cutoff when the opponent is predicted to reach the trail within 0.32 seconds of the crossing. It accounts for steering delay, turns and how quickly its own tail will clear the lane.
@@ -23,27 +33,13 @@ The HUD tracks the largest kill count reported by Slither.io in a single life. A
 
 **Attack ON** runs Hunter. **Attack OFF** selects Grow, which scores food along the projected path and avoids closing rings. Press **A** to switch between them. Score records never switch modes.
 
-## Live updates in Tampermonkey
+## Optional live updates for development
 
 On a paired Mac, save changes to `slither-bot.user.js`. The local updater runs the decision tests against that exact file and publishes it only if they pass. The running Slither.io tab picks up changes automatically. The HUD shows the build ID and the number of swaps since the page loaded. Controls, life statistics and kill counts carry over. The new bot recalculates routes immediately.
 
 Tampermonkey caches the last working build. If the updater stops, the bot keeps playing. Running `./tools/build.sh` in a paired checkout starts the updater again if needed. The updater only listens on `127.0.0.1:18254`. Keep the ignored `.hunter-live` directory private. Stop the updater before switching to an untrusted branch because it tests and runs local code.
 
 For a new Mac, run `node tools/hot/server.js` and open the generated `.hunter-live/Install Hunter.webloc` in Brave with Tampermonkey enabled. Install the script once, then open Slither.io. Keep this script installed for live updates. The Tampermonkey entry shows the original installer version and the game HUD shows the active build.
-
-## Standalone install (Tampermonkey)
-
-1. Install the **Tampermonkey** extension for Chrome, Edge or Firefox.
-2. Open the Tampermonkey dashboard, click **+** (Create a new script).
-3. Delete the template, paste in all of `slither-bot.user.js`, and save (Ctrl+S).
-   If you already have an older version installed, replace its code instead.
-4. Go to http://slither.io. The bot panel shows in the top-left corner. It clicks Play
-   for you and respawns after each death.
-
-### Without an extension
-
-Open slither.io, press F12, go to the **Console** tab, paste in all of
-`slither-bot.user.js`, and press Enter. You have to do this again every time you reload the page.
 
 ## Controls
 

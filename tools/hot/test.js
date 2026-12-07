@@ -26,10 +26,9 @@ test('only the paired local routes can read builds', () => {
   assert.equal(request('/install-key/slither-bot.user.js').body, installer(initial, pair));
 });
 
-// Run the actual bootstrap and userscript through repeated swaps, with no game
-// or network. Count browser resources to detect double steering and leaks.
-test('one loop survives updates, invalid builds, offline startup and restarts', () => {
-  let saved, request, later, count = 0;
+// No network, module loader or Tampermonkey APIs are available in this page.
+function createPage() {
+  let count = 0;
   const listeners = new Map(), nodes = new Set(), raf = new Set(), workers = new Set();
   function el() {
     return { style: {}, appendChild() {}, remove() { nodes.delete(this); }, addEventListener() {},
@@ -50,6 +49,33 @@ test('one loop survives updates, invalid builds, offline startup and restarts', 
     Worker: class { constructor() { workers.add(this); } terminate() { workers.delete(this); } },
   });
   vm.runInContext('this.window = this; this.Function = Function;', page);
+  return { page, resources };
+}
+
+test('the GitHub userscript starts Hunter on its own without the live updater', () => {
+  const { page, resources } = createPage();
+  assert.match(source, /^\/\/ ==UserScript==/);
+  assert.match(source, /^\/\/ @grant\s+none$/m);
+  assert.doesNotMatch(source, /^\/\/\s+@(?:require|resource|connect)\b/m);
+  for (const match of ['*://slither.io/*', '*://slither.com/io*']) {
+    assert.ok(source.split('\n').some(line => /^\/\/ @match\s+/.test(line) && line.endsWith(match)));
+  }
+  vm.runInContext(source, page, { filename: 'slither-bot.user.js' });
+  const bot = page.__slitherBot;
+  assert.equal(bot.running, true);
+  assert.equal(bot.CFG.hunter, true);
+  assert.equal(bot.state.enabled, true);
+  assert.equal(bot.state.attack, true);
+  assert.equal(bot.state.respawn, true);
+  assert.deepEqual(resources(), [3, 2, 1, 1]);
+  bot.destroy();
+  assert.deepEqual(resources(), [0, 0, 0, 0]);
+});
+
+// Run the actual bootstrap and userscript through repeated swaps.
+test('one loop survives updates, invalid builds, offline startup and restarts', () => {
+  const { page, resources } = createPage();
+  let saved, request, later;
   const boot = () => vm.runInNewContext(installer(initial, pair), {
     unsafeWindow: page, console: { error() {}, warn() {} },
     GM_setValue(key, build) { saved = build; }, GM_getValue() { return saved; },
