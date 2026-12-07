@@ -813,7 +813,23 @@ for (const side of [-1, 1]) {
   scenario('hunter: follow the bend in a kill trail, side ' + side, () => ({
     ...hunterScene(50), foods: Array.from({ length: 14 }, (_, i) =>
       ({ xx: G + 50 + i * 23, yy: G + side * Math.sin(i * 0.23) * 120, sz: 14 })),
-  }), d => d.goal?.killDrop && d.choice.safe && d.choice.sim.food > 200 && ang() * side > 0.6);
+  }), d => d.goal?.killDrop && d.choice.safe && d.choice.sim.food > 270 && ang() * side > 0.45);
+  // Measure distinct pickups on the whole path. The second leg
+  // starts inside the first cluster and must not count it again.
+  const overlay = bot.state.overlay;
+  bot.state.overlay = true;
+  withCfg({ thinkBudgetMs: 40 }, () => scenario('hunter: follow a right-angle drop once, side ' + side, () => ({
+    ...hunterScene(50), foods: Array.from({ length: 20 }, (_, i) => ({
+      xx: G + 40 + Math.min(i, 10) * 13, yy: G + side * Math.max(0, i - 10) * 26, sz: 14,
+    })),
+  }), (d, me) => {
+    const radius = bot.CFG.eatR * (14.5 * me.sc + 1);
+    const hits = global.foods.filter(f => d.choice.sim.path.some(([x,y]) =>
+      Math.hypot(f.xx - x, f.yy - y) < radius)).length;
+    return d.goal?.killDrop && d.choice.safe && d.choice.then && hits >= 19 &&
+      d.results.every(r => r.sim.food <= 20 * 14 * 14 / 6);
+  }));
+  bot.state.overlay = overlay;
 }
 scenario('hunter: skip isolated large pellets', () => ({
   ...hunterScene(60), foods: pile(G + 510, G + 30, 2, 13.6),

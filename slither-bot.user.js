@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slither Bot
 // @namespace    slither-bot
-// @version      5.11.1
+// @version      5.11.2
 // @description  Hunts for close cutoffs, counters challengers and collects uncontested kill drops.
 // @match        *://slither.io/*
 // @match        *://www.slither.io/*
@@ -583,6 +583,10 @@
     const softT = CFG.reactTime + state.lat;
     // path food: pellets the head passes over, sooner ones worth more (later ones may be gone)
     const stamp = FG.m ? ++FG.stamp : 0;
+    // A two-stage turn can pass the same pellet twice. Each second
+    // leg needs its own marks, seeded with what the first leg ate.
+    const eaten = stamp && stopK && CFG.hunter ? [] : null;
+    if (stamp && from?.eaten) for (const q of from.eaten) FG.seen[q] = stamp;
     // and how close the path gets to the long-range food goal (a detour that eats on the way still counts)
     const gx = world.goalX, gy = world.goalY;
     const ramp = cand.ramp;
@@ -671,12 +675,12 @@
       }
       if (g < minGap) minGap = g;
       if (stamp) {
-        food += eatAt(x, y, stamp) * (1 - 0.5 * t / curHorizon);
+        food += eatAt(x, y, stamp, eaten) * (1 - 0.5 * t / curHorizon);
         const qx = x - gx, qy = y - gy, q2 = qx * qx + qy * qy;
         if (q2 < gd2) gd2 = q2;
       }
     }
-    return { tHit: end >= steps ? curHorizon : Infinity, minGap, risk, soft, path, food, gd2, x, y, a, k: end };
+    return { tHit: end >= steps ? curHorizon : Infinity, minGap, risk, soft, path, food, gd2, x, y, a, k: end, eaten };
   }
 
   // ---------------------------------------------------------------- encirclement check
@@ -802,7 +806,7 @@
     FG.m = m;
   }
   // value of the not-yet-eaten pellets within eat range of (x, y); marks them eaten for this sim (stamp)
-  function eatAt(x, y, stamp) {
+  function eatAt(x, y, stamp, eaten) {
     const cs = FG.cs, n = FG.n, cx = Math.floor((x - FG.ox) / cs), cy = Math.floor((y - FG.oy) / cs);
     let sum = 0;
     for (let j = cy - 1; j <= cy + 1; j++) {
@@ -814,7 +818,7 @@
           const q = FG.idx[p];
           if (FG.seen[q] === stamp) continue;
           const dx = FG.fx[q] - x, dy = FG.fy[q] - y;
-          if (dx * dx + dy * dy < FG.eatR2) { FG.seen[q] = stamp; sum += FG.fv[q]; }
+          if (dx * dx + dy * dy < FG.eatR2) { FG.seen[q] = stamp; sum += FG.fv[q]; if (eaten) eaten.push(q); }
         }
       }
     }
@@ -1606,7 +1610,9 @@
       // in the last 15 frames of 36 death boxes 30% of commands were within 0.14 rad of straight behind (2% earlier)
       if (!safe) return { safe, score: -1000 + sim.tHit * 100 + sim.minGap * 0.01 - sim.risk * 10 + CFG.tieKeepW * tieOf(dir, spin, sim.tHit) };
       const keep = hunter && state.lastTarget === null && !spin ? Math.cos(angDiff(dir, me.ang)) : keepOf(dir, spin);
-      const food = goal?.killDrop ? Math.min(125, sim.food * 0.65) :
+      // Once a drop wins, prefer a path through the whole trail.
+      // The old cap tied routes after just a handful of pellets.
+      const food = goal?.killDrop ? Math.min(450, sim.food * 0.65) :
         chaseTrail && !spin && !sim.soft && sim.minGap > CFG.attackGap &&
           Math.abs(angDiff(dir, attack.b)) < 0.16 ? Math.min(32, sim.food * 0.24) :
         hunter || leavePile ? 0 : (FG.m ? sim.food * CFG.pathFoodW : foodScore(me, world, dir, turnR) * CFG.foodLocalW) * foodMul;
@@ -1850,8 +1856,10 @@
     const directTurn = hunter && attack && bestStrict && !bestStrict.cand.spin &&
       Math.abs(angDiff(bestStrict.dir, attack.b)) < 0.4 &&
       (bestStrict.sim.minGap > CFG.attackGap || (openApproach && safeCrossing(bestStrict.sim)));
+    const followBend = goal?.killDrop && !crowd && FG.m >= CFG.nearDropCount &&
+      bestStrict && bestStrict.sim.food < FG.m * 20;
     const tight = !cutPlan && !directTurn && !breakout && !shield &&
-      (!bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
+      (followBend || !bestStrict || threat > 0 || defensive || bestStrict.sim.minGap < 60);
     state.deep = false;
     if (tight) {
       state.deep = true;
@@ -2255,7 +2263,7 @@
     }
     const retreat = playing && state.snap?.retreat;
     hudText.textContent = [
-      `SLITHER BOT 5.11.1 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
+      `SLITHER BOT 5.11.2 · ${CFG === growth ? 'GROW' : CFG.hunter && state.attack ? 'HUNTER' : 'CLASSIC'}  ${state.enabled ? 'RUNNING' : 'PAUSED'}`,
       `mode    ${playing ? state.mode : 'waiting'}${state.boosting ? ' +boost' : ''}${playing && state.deep ? ' (deep)' : ''}`,
       ...(retreat ? [`avoid   ${retreat.reason} at ${retreat.range}   opening ${retreat.opening}°`] : []),
       ...(actions?.total && CFG.hunter ? [
@@ -2416,5 +2424,5 @@
     },
   };
   loop();
-  console.log('[slither-bot] v5.11.1 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
+  console.log('[slither-bot] v5.11.2 loaded. Keys: T bot, O overlay, A attack, B boost, R respawn');
 })();
